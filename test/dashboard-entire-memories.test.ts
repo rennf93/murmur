@@ -126,10 +126,26 @@ describe('a search for memories', () => {
   });
 
   it.each([
-    [{}, true, [], 'By repository', 'No memories yet.'], [{}, true, [{}], 'By repository', ''], [{}, false, [], 'By repository', ''],
-    [{ repo: 'ada/harbor' }, true, [], 'Newest', 'Nothing found.'], [{ kind: 'gotcha' }, true, [], 'By repository', 'Nothing found.'], [{ q: 'tide' }, true, [{}], 'Found', 'Nothing found.'],
+    [{}, true, [], 'By repository, last commit first', 'No memories yet.'], [{}, true, [{}], 'By repository, last commit first', ''], [{}, false, [], 'By repository, last commit first', ''],
+    [{ repo: 'ada/harbor' }, true, [], 'Newest', 'Nothing found.'], [{ kind: 'gotcha' }, true, [], 'By repository, last commit first', 'Nothing found.'], [{ q: 'tide' }, true, [{}], 'Found', 'Nothing found.'],
   ])('names the list of %j, Brain there: %s, failed: %j', (query, brain, failed, title, none) => {
     expect([lib.titleSays(query), lib.noneSays(query, { brain, failed })]).toEqual([title, none]);
+  });
+
+  it('names a repository short, and whole where two have the same short name', () => {
+    expect(lib.namesOf(['ada/harbor', 'ada/kite', 'eve/harbor'])).toEqual(['ada/harbor', 'kite', 'eve/harbor']);
+    expect([1, 16].map(lib.repositoriesSays)).toEqual(['1 repository', '16 repositories']);
+  });
+
+  const got = (at: number | null, asking = false): object => ({ got: { at, asking } });
+  it.each<[string, object[], object | null]>([
+    ['nothing is open', [], null],
+    ['one has no answer yet', [got(2), {}], { asking: true }],
+    ['one is asking', [got(2), got(3, true)], { asking: true }],
+    ['all have one: the oldest', [got(3), got(2), got(null)], { at: 2, asking: false }],
+    ['murmur answered none', [{ failed: new Error('gone') }], null],
+  ])('says how old what is open is when %s', (_what, held, expected) => {
+    expect(lib.askedOf(held)).toEqual(expected);
   });
 
   it('puts the rows of a repository together, however its name is written', () => {

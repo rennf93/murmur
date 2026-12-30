@@ -12,14 +12,22 @@ export const needing = (rows, owed) => rows.filter((r) => r.group !== 'updates')
 
 export const waitingUpdates = (rows) => rows.filter((r) => r.group === 'updates' && r.approval).length;
 
-/** Above what needs the owner. `updates`: what the title leads over to, when only dependency updates wait.
-    Title null: not every review was looked at, and nothing that is known needs them. */
-export function needsHead(rows, need, asking) {
-  const n = rows.filter((r) => r.approval === null).length;
-  const note = !n ? null : asking ? 'Still looking at ' + n + ' of ' + rows.length + '.' : n + ' could not be looked at.';
+const unlooked = (rows) => rows.filter((r) => r.approval === null).length;
+
+/** Above what needs the owner. `opened`: the groups they opened, looked at like those in progress; nothing is said of the others.
+    `searching`: groups with a hit stand open without a look. `updates`: what the title leads over to, when only dependency updates wait.
+    Title null: not all of these could be looked at yet, and nothing that is known needs them. */
+export function needsHead(rows, need, asking, opened, searching) {
+  const mine = rows.filter((r) => r.group === 'progress' || opened.has(r.group));
+  const n = unlooked(mine);
+  const shut = unlooked(rows) - n;
+  const note = n ? (asking ? 'Still looking at ' + n + ' of ' + mine.length + '.' : n + ' could not be looked at.')
+    : shut ? 'Not looked at yet: ' + shut + (searching ? '. Clear the search and open' : ' in the closed groups. Open') + ' a group to look.' : null;
   const w = need || note ? 0 : waitingUpdates(rows);
   const updates = !w ? null : (w === 1 ? 'one dependency update that waits' : w + ' dependency updates that wait') + ' for your approval';
-  return { title: need ? 'Needs you' : note ? null : 'Nothing needs you' + (w ? ', except' : ''), note, updates };
+  const moving = rows.some((r) => r.group === 'progress');
+  const calm = shut ? (moving ? 'Nothing in progress needs you' : 'Nothing is in progress') : 'Nothing needs you' + (w ? ', except' : '');
+  return { title: need ? 'Needs you' : n ? null : calm, note, updates };
 }
 
 export const keyOf = (r) => r.owner + '/' + r.repo + '/' + r.number;

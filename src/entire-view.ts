@@ -7,7 +7,7 @@ import { agentsOf } from './entire-agents.js';
 import type { Agents, Outgoing } from './entire-agents.js';
 import { getPaths } from './config.js';
 import { Brain, onlineMemories } from './entire-memories.js';
-import type { Chain, Memories, Memory, MemoryQuery, Where } from './entire-memories.js';
+import type { Chain, Memories, Memory, MemoryQuery, Repositories, Where } from './entire-memories.js';
 import type { CommitInfo, CommitsResult, StatusResult } from './protocol.js';
 import { findRepos, pooled } from './work.js';
 import type { Repo } from './work.js';
@@ -164,7 +164,7 @@ export interface EntirePageOptions extends EntireOptions {
   // What one search of Brain in a checkout may take, and how long answers are gathered before they go in.
   brainMs?: number;
   batchMs?: number;
-  // How many of the open reviews are looked at one by one.
+  // How many open reviews of a group are looked at one by one.
   lookMax?: number;
 }
 
@@ -184,10 +184,19 @@ interface Kept {
   value: unknown;
   at: number | null;
   tried: number;
+  // How long an answer counts.
+  fresh: number;
   asking: boolean;
   // What is being asked is out of date before it comes.
   dated?: boolean;
   trouble?: Pick<Failed, 'why' | 'text'>;
+}
+
+interface Look {
+  at: number;
+  tried: number;
+  approval: boolean | null;
+  asking: boolean;
 }
 
 type Load<T> = (put: (value: T) => void) => Promise<Answer<T>>;
@@ -298,12 +307,13 @@ export class EntirePage {
 
   // The last answer at once. It is asked for again when it is as old as `fresh`, or now with `again`; one try at a time.
   private look<T>(name: string, load: Load<T>, again: boolean, fresh = FRESH_MS): Asked<T> {
-    const kept = this.kept.get(name) ?? { value: null, at: null, tried: -Infinity, asking: false };
+    const kept = this.kept.get(name) ?? { value: null, at: null, tried: -Infinity, fresh, asking: false };
     // Last looked at, last to go.
     this.kept.delete(name);
     this.kept.set(name, kept);
-    for (const [old, { asking }] of this.kept) if (this.kept.size > KEPT && !asking && old !== name) this.kept.delete(old);
     const now = Date.now();
+    // Not one that still counts: a page with more than KEPT open reads them all with each answer, and would never end.
+    for (const [old, k] of this.kept) if (this.kept.size > KEPT && !k.asking && old !== name && now - k.tried >= k.fresh) this.kept.delete(old);
     // Every search has a name of its own, and one part.
     const part = name.startsWith('memories ') ? 'memories' : name;
     if (!kept.asking && (again || now - kept.tried >= fresh)) {
@@ -320,6 +330,8 @@ export class EntirePage {
           return run();
         }
         kept.asking = false;
+        // From the end: the page reads again now, and what took longer than it counts would be due already.
+        kept.tried = Date.now();
         if (answer.ok) delete kept.trouble;
         else kept.trouble = troubleOf(answer);
         if (answer.ok) put(answer.value);
@@ -386,11 +398,12 @@ export class EntirePage {
   }
 
   // Whether an approval is all a review waits for, with the time the list had for it then.
-  private readonly looked = new Map<string, { at: number; tried: number; approval: boolean | null }>();
+  private readonly looked = new Map<string, Look>();
 
-  // `every`: also those whose last answer still counts.
-  reviews(again = false, every = again): Asked<Reviews> {
-    return this.look<Reviews>('reviews', async (put) => {
+  // `groups`: those somebody has open. Only what moves and these are looked at one by one, and when the owner asks `again`
+  // what the page says waits for an approval. `decided`: it is only read again after a decision made here.
+  reviews(again = false, groups: Array<ReviewRow['group']> = [], decided = false): Asked<Reviews> {
+    const list = this.look<Reviews>('reviews', async (put) => {
       const [projects, me] = await Promise.all([this.projects(again), this.account()]);
       if (!projects.ok) return projects;
       const rows: ReviewRow[] = [];
@@ -403,39 +416,62 @@ export class EntirePage {
       if (wrong.length > 0 && wrong.length === projects.value.length) return wrong[0]!.answer;
       rows.sort((a, b) => b.at - a.at);
       const answer = { rows, failed: wrong.map(({ project, answer: { text } }) => ({ project, text })) };
-      const of = (group: ReviewRow['group']): ReviewRow[] => rows.filter((r) => r.group === group);
       const before = new Map(((this.kept.get('reviews')?.value as Reviews | null | undefined)?.rows ?? []).map((r) => [keyOf(r), r.sessions]));
-      for (const row of rows) {
-        // Until the broker has answered again: a row that is on top for its session stays there.
-        row.sessions = before.get(keyOf(row)) ?? [];
-        const have = this.looked.get(keyOf(row));
-        if (have?.at === row.at) row.approval = have.approval;
-      }
+      // Until the broker has answered again: a row that is on top for its session stays there.
+      for (const row of rows) row.sessions = before.get(keyOf(row)) ?? [];
+      // One that moves is asked for each time.
+      const looks = this.lookInto(rows.filter((r) => r.group === 'progress'), true);
       if (rows.length > 0) put(answer);
-      // Only the change itself says what is still missing. One that moves is asked for each time.
-      const stale = (row: ReviewRow): boolean => every || row.group === 'progress' || row.approval === null || Date.now() - this.looked.get(keyOf(row))!.tried >= HOUR_MS;
-      const due = new Set([...of('progress'), ...of('quiet'), ...of('updates')].slice(0, this.o.lookMax ?? LOOKED).filter(stale));
       // murmur's own answer does not hold up Entire's.
-      const sessions = pooled([...of('progress'), ...of('quiet')], async (row) => {
+      const sessions = pooled(rows.filter((r) => r.group !== 'updates'), async (row) => {
         row.sessions = [...new Set((await this.commits(row.owner, row.repo, row.branch)).flatMap((c) => c.sessions))];
       });
-      const look = (row: ReviewRow): Promise<void> => this.lookAt(row, projects.value.find((p) => p.owner === row.owner)!.region, me);
-      const first = of('progress').filter((r) => due.delete(r));
-      await pooled(first, look);
-      if (first.length > 0 && due.size > 0) put(answer);
-      await pooled([...due], look, LOOKS_AT_ONCE);
+      await looks;
       await sessions;
       return { ok: true, value: answer };
     }, again);
+    if (list.value === null) return list;
+    const { rows } = list.value;
+    for (const group of ['quiet', 'updates'] as const) {
+      const all = rows.filter((r) => r.group === group);
+      if (groups.includes(group)) void this.lookInto(all, again);
+      else if (again && !decided) void this.lookInto(all.filter((r) => this.looked.get(keyOf(r))?.approval === true), true);
+    }
+    const now = Date.now();
+    // What a shut group was found to be counts for an hour: nobody looks at it again.
+    const looks = rows.map((row) => {
+      const look = this.looked.get(keyOf(row));
+      const counts = look?.at === row.at && (row.group === 'progress' || groups.includes(row.group) || now - look.tried < HOUR_MS);
+      return { row, look, approval: counts ? look.approval : null };
+    });
+    return {
+      ...list, asking: list.asking || looks.some(({ row, look }) => look?.asking === true && (groups.includes(row.group) || look.approval === true)),
+      value: { ...list.value, rows: looks.map(({ row, approval }) => ({ ...row, approval })) },
+    };
   }
 
-  private async lookAt(row: ReviewRow, region: string, me: string): Promise<void> {
-    // A decision takes the entry out: what was asked before it then goes nowhere.
-    const entry: { at: number; tried: number; approval: boolean | null } = { at: row.at, tried: Date.now(), approval: null };
-    this.looked.set(keyOf(row), entry);
-    const change = await this.change(row.owner, row.repo, row.number, region);
-    entry.approval = (change.ok ? changeOf(change.value, me)?.wants : null) ?? null;
-    row.approval = entry.approval;
+  // Only the change itself says what is still missing. `every`: also those whose last answer still counts.
+  private async lookInto(rows: ReviewRow[], every: boolean): Promise<void> {
+    const now = Date.now();
+    const due = rows.slice(0, this.o.lookMax ?? LOOKED).flatMap((row) => {
+      const have = this.looked.get(keyOf(row));
+      const same = have?.at === row.at;
+      if (same && (have.asking || (!every && now - have.tried < (have.approval === null ? FRESH_MS : HOUR_MS)))) return [];
+      // A decision takes the entry out: what was asked before it then goes nowhere.
+      const look: Look = { at: row.at, tried: now, approval: same ? have.approval : null, asking: true };
+      this.looked.set(keyOf(row), look);
+      return [{ row, look }];
+    });
+    if (due.length === 0) return;
+    await pooled(due, async ({ row: { owner, repo, number }, look }) => {
+      const [where, me] = await Promise.all([this.hosted(owner, repo), this.account()]);
+      const change = where.ok ? await this.change(owner, repo, number, where.value.region) : where;
+      look.approval = (change.ok ? changeOf(change.value, me)?.wants : null) ?? null;
+      look.asking = false;
+    }, LOOKS_AT_ONCE);
+    // From the end here too: one that failed early in a slow round would be due already.
+    for (const { look } of due) look.tried = Date.now();
+    this.o.changed('reviews');
   }
 
   private async open(project: Project): Promise<Answer<Fields[]>> {
@@ -482,7 +518,7 @@ export class EntirePage {
     again(['review', owner, repo, String(number)].join('/'), () => this.review(owner, repo, number, true));
     if (list) {
       this.looked.delete(keyOf({ owner, repo, number }));
-      again('reviews', () => this.reviews(true, false));
+      again('reviews', () => this.reviews(true, [], true));
     }
   }
 
@@ -490,12 +526,12 @@ export class EntirePage {
     return ask('/api/v1/trails/gh/' + owner + '/' + repo + '/' + String(number), { region }, this.set);
   }
 
-  // Whether Brain keeps every word on this computer. Known without asking anything.
-  get noEgress(): boolean {
-    return this.brain.noEgress;
+  // Those whose memories can be opened. Neither Brain nor Entire is asked about a memory for it.
+  repositories(again = false): Asked<Repositories> {
+    return this.look<Repositories>('repositories', async () => ({ ok: true, value: await this.brain.repositories(again) }), again);
   }
 
-  // The newest ones for an empty question.
+  // The newest ones of a repository for an empty question.
   memories(query: MemoryQuery, again = false): Asked<Memories> {
     const q = query.q.trim();
     const { repo, all = false } = query;
@@ -548,10 +584,14 @@ export class EntirePage {
   }
 
   agents(again = false): Asked<Agents> {
-    return this.look<Agents>('agents', async (put) => agentsOf({
-      set: this.set, home: this.o.home ?? getPaths(this.set.env?.MURMUR_HOME).home, checkouts: await this.repos(again),
-      outgoing: (repo) => this.outgoing(repo), handles: (ids) => this.handles(ids),
-    }, put), again);
+    return this.look<Agents>('agents', async (put) => {
+      // Parts are for a page that has nothing: what is there stays until all of it is new.
+      const first = this.kept.get('agents')!.value === null;
+      return agentsOf({
+        set: this.set, home: this.o.home ?? getPaths(this.set.env?.MURMUR_HOME).home, checkouts: await this.repos(again),
+        outgoing: (repo) => this.outgoing(repo), handles: (ids) => this.handles(ids),
+      }, (value) => { if (first) put(value); });
+    }, again);
   }
 
   // The id of a repository and the region it lives in: neither is in the answer about a change.

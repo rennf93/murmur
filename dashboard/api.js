@@ -1,6 +1,7 @@
 /* Requests to the server and their errors, and the key they carry. */
 import { ROOT } from './links.js';
 import { lsGet } from './prefs.js';
+import { held } from './calm.js';
 
 // The key is this browser's: localStorage, or only this tab's memory where that is refused.
 export const KEY = 'murmur-key';
@@ -31,6 +32,7 @@ export async function api(path, opts = {}) {
   if (opts.bytes && res.ok) return res.arrayBuffer();
   let data = null;
   try { data = await res.json(); } catch (_) { /* empty body */ }
+  if (held) await held;
   // Stopped while the answer came in: half of it must not pass for an empty one.
   opts.signal?.throwIfAborted();
   if (!res.ok) {

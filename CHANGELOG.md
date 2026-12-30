@@ -4,6 +4,21 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-30
+
+### Changed
+
+- The **Entire** page opens at once and loads the rest when you open it.
+- **Reviews** on that page looks one by one only at those in progress. The quiet ones and the dependency updates are looked at when you open their group, and a line on top says how many were not looked at. The number on the tab is there once you opened **Reviews**. **Refresh** also looks again at every review that waited for your approval.
+- **Memories** starts with the list of your repositories, the one with the newest commit on top, and loads the memories of one when you open it. Those without memories on this computer are in a shut group at the end.
+- **Agents** shows your commits first, and asks Brain and Entire only about repositories with commits of the last 7 days.
+
+### Fixed
+
+- In the dashboard a press counts when what you press changes at that moment, on every page and with the mouse, a finger or the space bar. Before, nothing happened, for example on **Health** when a session went from idle to working. News now waits until you let go, five seconds at most.
+- A desktop notification from a tab in the background no longer waits for that tab's timers. A browser slows them, so on a very busy computer it could come up to a minute late.
+- A review or the memories of a repository whose name begins with a dot, such as `.github`, can be opened.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added
@@ -728,7 +743,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/rennf93/murmur/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/rennf93/murmur/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/rennf93/murmur/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/rennf93/murmur/compare/v0.18.1...v0.19.0

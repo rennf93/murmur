@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 const lib = await import(new URL('../dashboard/entire-agents.js', import.meta.url).href) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const repo = (more: object = {}): Record<string, unknown> =>
-  ({ repo: 'ada/harbor', commits: 10, recorded: 10, waiting: 0, memories: { added: 2, since: null }, asked: 5, marks: [], ...more });
+  ({ repo: 'ada/harbor', commits: 10, recorded: 10, waiting: 0, memories: { added: 2, since: null }, asked: 5, asking: false, marks: [], ...more });
 const failed = { repo: 'ada/juno', text: 'no' };
 
 describe('the headline of the agents', () => {
@@ -20,12 +20,18 @@ describe('the headline of the agents', () => {
     ['only the sessions failed', [repo()], [{ repo: '', text: 'no' }], 'Everything looks right in 1 repository.'],
     ['no work', [], [], 'No commits of yours in the last 7 days.'],
     ['none read', [], [failed], 'No repository could be read.'],
+    ['some still asked', [repo({ asking: true }), bad, repo()], [], 'Still asking about 1 of 3 repositories.'],
+    ['the only one still asked', [repo({ asking: true, waiting: null, memories: null })], [], 'Still asking about 1 of 1 repository.'],
   ])('is true with %s', (_what, repos, wrong, expected) => {
     expect(lib.headline({ repos, failed: wrong })).toBe(expected);
   });
 
-  it('has those that need a look first', () => {
-    expect(lib.ordered([repo({ repo: 'a' }), repo({ repo: 'b', marks: ['memories'] })]).map((r: { repo: string }) => r.repo)).toEqual(['b', 'a']);
+  it.each<[string, boolean, string[]]>([
+    ['first once all have answered', false, ['b', 'a']],
+    ['where they are while one is still asked', true, ['a', 'b']],
+  ])('has those that need a look %s', (_what, asking, order) => {
+    const got = lib.ordered([repo({ repo: 'a', asking }), repo({ repo: 'b', marks: ['memories'] })]);
+    expect(got.map((r: { repo: string }) => r.repo)).toEqual(order);
   });
 });
 
@@ -48,6 +54,14 @@ describe('the cells of the agents', () => {
     ['Brain said nothing', { asked: null, memories: null }, 'not known'],
   ])('tells never from not known: %s', (_what, more, expected) => {
     expect(lib.askedSays(repo(more))).toBe(expected);
+  });
+
+  it.each<[string, string[], string]>([
+    ['set up', [], 'asking'],
+    ['not set up', ['setup'], '-'],
+  ])('says asking, not not known or never, while a repository %s is asked', (_what, marks, waiting) => {
+    const r = repo({ asking: true, waiting: null, upload: null, memories: null, asked: null, marks });
+    expect([lib.waitingSays(r), lib.memoriesSays(r.memories, r.asking), lib.askedSays(r)]).toEqual([waiting, 'asking', 'asking']);
   });
 
   it('names one repository and counts several', () => {

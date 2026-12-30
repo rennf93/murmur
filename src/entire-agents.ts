@@ -31,6 +31,8 @@ export interface AgentRepo {
   memories: { added: number; since: string | null } | null;
   // When Brain was last asked here.
   asked: number | null;
+  // Brain and Entire have not answered for it yet: waiting, upload, memories and asked are null until then.
+  asking: boolean;
   // What looks wrong.
   marks: Mark[];
 }
@@ -127,24 +129,14 @@ const isSetUp = ({ dir, shared }: Repo, set: EntireOptions): boolean => [dir, di
   return own.settings !== null || own.everywhere;
 });
 
-async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail: (repo: string, text: string) => void): Promise<Pick<Agents, 'repos' | 'brain'>> {
-  const { brain } = await brainData(checkouts, set);
-  const each = [...new Map(checkouts.map((r) => [r.name.toLowerCase(), r])).values()];
-  const counts = new Map<string, number>();
-  const served = new Map<string, number | null>();
-  const rows: AgentRepo[] = [];
-  await pooled(each, async (repo) => {
-    const { name, dir } = repo;
-    const key = name.toLowerCase();
-    if (brain) {
-      const got = await tell(['brain', 'memories', 'status', '--json'], { ...set, cwd: dir });
-      const value = got.ok ? fieldsOf(got.value) : {};
-      const { facts } = fieldsOf(value.totals);
-      if (Number.isSafeInteger(facts)) {
-        counts.set(key, facts as number);
-        served.set(key, timeOf(fieldsOf(value.vitality).last_served_at));
-      } else fail(name, got.ok ? 'Brain does not say how many memories there are' : got.text);
-    }
+type Found = { checkout: Repo; row: AgentRepo };
+type Fail = (repo: string, text: string) => void;
+
+// What git and the settings say, the most commits first.
+async function gitRows({ set, checkouts }: AgentsSource, fail: Fail): Promise<Found[]> {
+  const found: Found[] = [];
+  await pooled([...new Map(checkouts.map((r) => [r.name.toLowerCase(), r])).values()], async (checkout) => {
+    const { name, dir } = checkout;
     let own: Awaited<ReturnType<typeof ownCommits>>;
     try {
       own = await ownCommits(dir, set);
@@ -153,24 +145,29 @@ async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail:
       return;
     }
     if (own.commits === 0) return;
-    const marks: Mark[] = own.recorded >= own.commits * RECORDED ? [] : [isSetUp(repo, set) ? 'checkpoints' : 'setup'];
-    const sent = marks.includes('setup') ? null : await outgoing(name);
-    rows.push({ repo: name, ...own, waiting: sent?.ids.size ?? null, upload: sent?.upload ?? null, memories: null, asked: served.get(key) ?? null, marks });
+    const marks: Mark[] = own.recorded >= own.commits * RECORDED ? [] : [isSetUp(checkout, set) ? 'checkpoints' : 'setup'];
+    found.push({ checkout, row: { repo: name, ...own, waiting: null, upload: null, memories: null, asked: null, asking: true, marks } });
   });
-  let kept: Counts = {};
-  try {
-    if (counts.size > 0) kept = keep(home, counts);
-  } catch {
-    fail('', 'the counts of memories could not be kept');
-  }
-  for (const row of rows) {
-    const key = row.repo.toLowerCase();
-    const days = kept[key];
-    if (days !== undefined && counts.has(key)) row.memories = added(days, counts.get(key)!);
-    if (row.upload !== 'off' && (row.waiting ?? 0) > WAITING_MAX) row.marks.push('waiting');
-    if (row.memories !== null && row.memories.since === null && row.memories.added === 0) row.marks.push('memories');
-  }
-  return { brain, repos: rows.sort((a, b) => b.commits - a.commits || a.repo.localeCompare(b.repo)) };
+  return found.sort((a, b) => b.row.commits - a.row.commits || a.row.repo.localeCompare(b.row.repo));
+}
+
+// Brain's count of one repository; null when it did not say.
+async function countOf({ name, dir }: Repo, set: EntireOptions, fail: Fail): Promise<{ facts: number; asked: number | null } | null> {
+  const got = await tell(['brain', 'memories', 'status', '--json'], { ...set, cwd: dir });
+  const value = got.ok ? fieldsOf(got.value) : {};
+  const { facts } = fieldsOf(value.totals);
+  if (Number.isSafeInteger(facts)) return { facts: facts as number, asked: timeOf(fieldsOf(value.vitality).last_served_at) };
+  fail(name, got.ok ? 'Brain does not say how many memories there are' : got.text);
+  return null;
+}
+
+// The row with what Brain and Entire said.
+function complete(row: AgentRepo, count: Awaited<ReturnType<typeof countOf>>, sent: Outgoing | null, days: Counts[string] | undefined): AgentRepo {
+  const memories = count === null || days === undefined ? null : added(days, count.facts);
+  const marks = [...row.marks];
+  if (sent !== null && sent.upload !== 'off' && sent.ids.size > WAITING_MAX) marks.push('waiting');
+  if (memories !== null && memories.since === null && memories.added === 0) marks.push('memories');
+  return { ...row, waiting: sent?.ids.size ?? null, upload: sent?.upload ?? null, memories, asked: count?.asked ?? null, asking: false, marks };
 }
 
 // Entire lists a session once for each repository it worked in.
@@ -197,13 +194,47 @@ async function sessionsOf({ set, handles }: AgentsSource): Promise<Answer<AgentS
   return { ok: true, value: [...found.values()].map((s) => ({ ...s, handle: known[s.id] ?? null })).sort((a, b) => b.at - a.at) };
 }
 
-// What is on this computer does not wait for Entire.
+// What git says goes first; then each repository with commits is filled as Brain and Entire answer for it.
 export async function agentsOf(source: AgentsSource, put: (value: Agents) => void): Promise<Answer<Agents>> {
-  const wrong: Agents['failed'] = [];
-  const [sessions, local] = await Promise.all([sessionsOf(source), localRows(source, (repo, text) => wrong.push({ repo, text })).then((got) => {
-    put({ ...got, sessions: null, failed: [...wrong] });
-    return got;
-  })]);
-  if (!sessions.ok) wrong.push({ repo: '', text: sessions.text });
-  return { ok: true, value: { ...local, sessions: sessions.ok ? sessions.value : null, failed: wrong } };
+  const { set, home, checkouts, outgoing } = source;
+  const now: Agents = { repos: [], sessions: null, brain: true, failed: [] };
+  const fail: Fail = (repo, text) => void now.failed.push({ repo, text });
+  let listed = false;
+  // Copies, so what was handed on stays as it was. Before git has answered there is nothing to hand on.
+  const show = (): void => {
+    if (listed) put({ ...now, repos: [...now.repos], failed: [...now.failed] });
+  };
+  // Any one checkout tells whether Brain is there.
+  const brain = brainData(checkouts.slice(0, 1), set).then((got) => (now.brain = got.brain));
+  const sessions = sessionsOf(source).then((got) => {
+    if (!got.ok) return fail('', got.text);
+    now.sessions = got.value;
+    show();
+  });
+  let unkept = false;
+  const kept = (key: string, facts: number): Counts[string] | undefined => {
+    try {
+      return keep(home, new Map([[key, facts]]))[key];
+    } catch {
+      if (!unkept) fail('', 'the counts of memories could not be kept');
+      unkept = true;
+      return undefined;
+    }
+  };
+  const rows = async (): Promise<void> => {
+    const found = await gitRows(source, fail);
+    now.repos = found.map((f) => f.row);
+    listed = true;
+    show();
+    await pooled([...found.entries()], async ([i, { checkout, row }]) => {
+      const [count, sent] = await Promise.all([
+        brain.then((there) => (there ? countOf(checkout, set, fail) : null)),
+        row.marks.includes('setup') ? null : outgoing(row.repo),
+      ]);
+      now.repos[i] = complete(row, count, sent, count === null ? undefined : kept(row.repo.toLowerCase(), count.facts));
+      show();
+    });
+  };
+  await Promise.all([rows(), sessions, brain]);
+  return { ok: true, value: now };
 }

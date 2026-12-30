@@ -24,17 +24,29 @@ describe('the reviews that need the owner', () => {
   const bots = (n: number): object[] => Array.from({ length: n }, (_, i) => row(10 + i, { approval: true, group: 'updates' }));
   const one = 'one dependency update that waits for your approval';
   const two = '2 dependency updates that wait for your approval';
-  it.each<[string, object[], number, boolean, string | null, string | null, string | null]>([
-    ['nothing, all looked at', [row(1)], 0, false, 'Nothing needs you', null, null],
-    ['nothing, all looked at, still asking', [row(1)], 0, true, 'Nothing needs you', null, null],
-    ['one update waiting', bots(1), 0, false, 'Nothing needs you, except', null, one],
-    ['two updates waiting', bots(2), 0, false, 'Nothing needs you, except', null, two],
-    ['nothing known, still asking', unknown, 0, true, null, 'Still looking at 3 of 4.', null],
-    ['nothing known, done asking', [...unknown, ...bots(1)], 0, false, null, '3 could not be looked at.', null],
-    ['something, and more not known', unknown, 1, false, 'Needs you', '3 could not be looked at.', null],
-    ['something, and updates waiting', bots(2), 1, false, 'Needs you', null, null],
-  ])('are headed rightly with %s', (_what, rows, need, asking, title, note, updates) => {
-    expect(lib.needsHead(rows, need, asking)).toEqual({ title, note, updates });
+  const all = ['quiet', 'updates'];
+  const quiet = row(5, { approval: null, group: 'quiet' });
+  const shut = (n: number): string => 'Not looked at yet: ' + String(n) + ' in the closed groups. Open a group to look.';
+  it.each<[string, object[], number, boolean, string[], string | null, string | null, string | null]>([
+    ['nothing, all looked at', [row(1)], 0, false, [], 'Nothing needs you', null, null],
+    ['nothing, all looked at, still asking', [row(1)], 0, true, [], 'Nothing needs you', null, null],
+    ['one update waiting', bots(1), 0, false, [], 'Nothing needs you, except', null, one],
+    ['two updates waiting', bots(2), 0, false, [], 'Nothing needs you, except', null, two],
+    ['nothing known, still asking', unknown, 0, true, all, null, 'Still looking at 3 of 4.', null],
+    ['nothing known, done asking', [...unknown, ...bots(1)], 0, false, all, null, '3 could not be looked at.', null],
+    ['something, and more not known', unknown, 1, false, all, 'Needs you', '3 could not be looked at.', null],
+    ['something, and updates waiting', bots(2), 1, false, [], 'Needs you', null, null],
+    ['one in progress and a shut group', [row(1), quiet], 0, false, [], 'Nothing in progress needs you', shut(1), null],
+    ['the same and updates waiting', [row(1), quiet, ...bots(1)], 0, false, ['updates'], 'Nothing in progress needs you', shut(1), null],
+    ['only a shut group', [quiet, { ...quiet, number: 6 }], 0, false, [], 'Nothing is in progress', shut(2), null],
+    ['something, and a shut group', [row(1), quiet], 1, true, [], 'Needs you', shut(1), null],
+    ['one in progress not known yet and a shut group', [row(1, { approval: null }), row(2), quiet], 0, true, [], null, 'Still looking at 1 of 2.', null],
+  ])('are headed rightly with %s', (_what, rows, need, asking, opened, title, note, updates) => {
+    expect(lib.needsHead(rows, need, asking, new Set(opened), false)).toEqual({ title, note, updates });
+  });
+
+  it('say while a search opens groups by itself that nobody looked at them', () => {
+    expect(lib.needsHead([row(1), quiet], 0, false, new Set(), true).note).toBe('Not looked at yet: 1. Clear the search and open a group to look.');
   });
 });
 

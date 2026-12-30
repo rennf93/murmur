@@ -23,7 +23,7 @@ export const egressSays = (told) => (!told ? '' : told.noEgress
 /** Before a search: what it goes over. */
 export const startSays = (told) => 'Search the memories of your repositories' + (told?.noEgress ? '.' : ', on this computer and online.');
 /** What the rows are, and what stands there without any: nothing where a line above says why. */
-export const titleSays = ({ q, repo }) => (q ? 'Found' : repo ? 'Newest' : 'By repository');
+export const titleSays = ({ q, repo }) => (q ? 'Found' : repo ? 'Newest' : 'By repository, last commit first');
 export const noneSays = ({ q, repo, kind }, { brain, failed }) => (q || repo || kind ? 'Nothing found.' : brain && !failed.length ? 'No memories yet.' : '');
 /** The rows of each repository together, in the order in which the repositories came. */
 export function byRepo(rows) {
@@ -36,10 +36,20 @@ export function byRepo(rows) {
   return [...groups.values()];
 }
 
-const repositories = (n) => n + (n === 1 ? ' repository' : ' repositories');
+export const repositoriesSays = (n) => n + (n === 1 ? ' repository' : ' repositories');
+/** The short name of each repository, the whole one where another has the same short name. */
+export function namesOf(repos) {
+  const short = repos.map(shortRepo);
+  return repos.map((repo, i) => (short.indexOf(short[i]) === short.lastIndexOf(short[i]) ? short[i] : repo));
+}
+/** How old what is open is: asking while one of them is, else the oldest answer. `held`: { got, failed } of each. */
+export function askedOf(held) {
+  if (held.some((h) => (h.got ? h.got.asking : !h.failed))) return { asking: true };
+  return held.map((h) => h.got).filter((g) => g?.at).sort((a, b) => a.at - b.at)[0] ?? null;
+}
 /** Right of the count: how far it was looked, or that more is coming. */
 export const lookedSays = ({ asked, noEgress }, asking) => (asking ? 'Still asking.'
-  : repositories(asked.here) + ' here' + (noEgress ? '' : ' and ' + asked.online + ' online'));
+  : repositoriesSays(asked.here) + ' here' + (noEgress ? '' : ' and ' + asked.online + ' online'));
 
 /** What failed: each line for the list, and the one sentence that opens it. */
 export function failedSays(failed) {
@@ -47,7 +57,7 @@ export function failedSays(failed) {
   const at = (where) => (where === 'here' ? 'on this computer' : 'online');
   const lines = failed.map((f) => (f.repo ? f.repo + ', ' + at(f.where) : 'Not asked ' + at(f.where)) + ': ' + f.text);
   const n = new Set(failed.map((f) => f.repo).filter(Boolean)).size;
-  return { lines, summary: n ? repositories(n) + ' could not be asked' : 'Not everything could be asked' };
+  return { lines, summary: n ? repositoriesSays(n) + ' could not be asked' : 'Not everything could be asked' };
 }
 
 /** What may be pressed on an opened memory, as the answer on screen says. `asked`: that answer; `may`: false where a review forbids it. */

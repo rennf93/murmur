@@ -106,7 +106,7 @@ const ROUTES: ReadonlyArray<{ at: RegExp; page: string; rail: string; name?: Reg
   { at: /^\/group\/([^/]+)(?:\/(?:threads|conversation|topics|decisions|members|settings))?$/, page: 'group', rail: 'groups', name: GROUP_NAME_RE },
   { at: /^\/sessions(?:\/archived)?$/, page: 'sessions', rail: 'sessions' },
   { at: /^\/session\/([^/]+)(?:\/rename)?$/, page: 'session', rail: 'sessions', name: HANDLE_RE },
-  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
+  { at: /^\/entire(?:\/reviews|\/memories|\/agents|\/review\/(?!\.)[\w.-]+\/(?!\.\.?\/)[\w.-]+\/\d+)?$/, page: 'entire', rail: 'entire' },
   { at: /^\/usage$/, page: 'usage', rail: 'usage' },
   { at: /^\/health$/, page: 'health', rail: 'health' },
   { at: /^\/settings$/, page: 'settings', rail: 'settings' },
@@ -1228,14 +1228,19 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const again = flag(q, 'again');
     const { FACT, OWNER_REPO } = await import('./entire-api.js');
     if (path === '/api/entire/reviews') {
-      const page = await entirePage();
-      return { ...page.reviews(again), noEgress: page.noEgress };
+      return (await entirePage()).reviews(again, (q.get('groups') ?? '').split(',').filter((g) => g === 'quiet' || g === 'updates'));
     }
     if (path === '/api/entire/agents') {
       return (await entirePage()).agents(again);
     }
+    if (path === '/api/entire/repositories') {
+      return (await entirePage()).repositories(again);
+    }
     if (path === '/api/entire/memories') {
       const words = q.get('q') ?? '';
+      if (words.trim() === '' && (q.get('repo') ?? '') === '') {
+        throw new MurmurError('bad_request', 'q or repo is needed');
+      }
       if (words.length > 300) {
         throw new MurmurError('bad_request', 'q must be at most 300 characters');
       }
@@ -1293,7 +1298,7 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     if (method === 'GET' && path === '/api/entire') {
       return entireView(here);
     }
-    if (method === 'GET' && ['/api/entire/reviews', '/api/entire/review', '/api/entire/memories', '/api/entire/memory', '/api/entire/agents'].includes(path)) {
+    if (method === 'GET' && ['/api/entire/reviews', '/api/entire/review', '/api/entire/repositories', '/api/entire/memories', '/api/entire/memory', '/api/entire/agents'].includes(path)) {
       return lookEntire(path, q);
     }
     if (method === 'GET' && path === '/api/handoff') {

@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Agents } from '../src/entire-agents.js';
 import type { Asked } from '../src/entire-view.js';
-import { DAY, ago, signedIn, signedOut, stand } from './fixtures/entire-service.js';
+import { DAY, ago, signedIn, signedOut, stand, until } from './fixtures/entire-service.js';
 import type { Reply, Stand } from './fixtures/entire-service.js';
 import { git, newRepo } from './fixtures/tools.js';
 
@@ -86,8 +86,8 @@ describe('how the agents use the three', () => {
     s.entire.answer({ ['below: ' + OUTGOING]: waiting(21) });
     const { value } = await agents();
     expect(value!.repos.map((r) => ({ ...r, repo: r.repo.toLowerCase() }))).toEqual([
-      { repo: 'ada/atline', commits: 10, recorded: 9, waiting: 20, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: [] },
-      { repo: 'ada/below', commits: 9, recorded: 8, waiting: 21, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: ['checkpoints', 'waiting'] },
+      { repo: 'ada/atline', commits: 10, recorded: 9, waiting: 20, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), asking: false, marks: [] },
+      { repo: 'ada/below', commits: 9, recorded: 8, waiting: 21, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), asking: false, marks: ['checkpoints', 'waiting'] },
     ]);
     expect(value).toMatchObject({ brain: true, sessions: [], failed: [] });
     expect(statSync(join(home, 'entire-memories.json')).mode & 0o777).toBe(0o600);
@@ -164,16 +164,90 @@ describe('how the agents use the three', () => {
     ]);
   });
 
-  it('shows what is on this computer before Entire has answered', async () => {
-    set(['atline']);
-    const seen: Array<Agents['sessions']> = [];
-    const { value } = await s.settled(() => {
-      const got = s.page.agents();
-      if (got.value !== null) seen.push(got.value.sessions);
-      return got;
+  it('asks nothing of Brain or Entire for a repository without commits of the week, and keeps its counts', async () => {
+    set(['atline', 'idle', 'noaddress']);
+    kept({ 'ada/idle': { [dayAgo(2)]: 3 } });
+    await agents();
+    const asked = s.entire.calls().map((c) => basename(c.cwd) + ': ' + c.args.join(' '));
+    expect(asked.filter((a) => a.includes('brain memories') || a.includes('outgoing'))).toHaveLength(2);
+    expect(asked.filter((a) => a.startsWith('idle: ') || a.startsWith('noaddress: '))).toEqual([]);
+    expect(asked.filter((a) => a.includes('brain path'))).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(home, 'entire-memories.json'), 'utf8'))).toMatchObject({ 'ada/idle': { [dayAgo(2)]: 3 } });
+  });
+
+  const hang: Reply = { hang: true };
+  const unanswered = { waiting: null, upload: null, memories: null, asked: null, asking: true };
+  const first = async (ok: (value: Agents) => boolean): Promise<Agents> => {
+    await until(() => {
+      const { value } = s.page.agents();
+      return value !== null && ok(value);
     });
-    expect(seen[0]).toBeNull();
-    expect(value!.sessions).toEqual([]);
+    return s.page.agents().value!;
+  };
+
+  it('shows what git says while Brain, the sessions and brain path all hang', async () => {
+    set(['below', 'atline']);
+    s.entire.answer({ 'brain path': hang, [STATUS]: hang, [OUTGOING]: hang, [SESSIONS]: hang });
+    expect(await first(() => true)).toEqual({ brain: true, sessions: null, failed: [], repos: [
+      { repo: 'ada/atline', commits: 10, recorded: 9, ...unanswered, marks: [] },
+      { repo: 'ada/below', commits: 9, recorded: 8, ...unanswered, marks: ['checkpoints'] },
+    ] });
+  });
+
+  it('fills one row while Brain hangs in another', async () => {
+    set();
+    s.entire.answer({ ['below: ' + STATUS]: hang });
+    const value = await first((v) => v.repos.some((r) => !r.asking));
+    expect(value.repos).toMatchObject([{ repo: 'ada/atline', asking: false, waiting: 20, memories: { added: 0 } }, { repo: 'ada/below', ...unanswered }]);
+  });
+
+  it('keeps the rows it has filled while it asks again', async () => {
+    set(['atline']);
+    const { value } = await agents();
+    s.entire.answer({ [STATUS]: hang });
+    const told = s.page.told.length;
+    s.page.agents(true);
+    await until(() => s.entire.asked().filter((a) => a === STATUS).length === 2);
+    expect(s.page.agents()).toMatchObject({ asking: true, value });
+    expect(s.page.told).toHaveLength(told);
+  });
+
+  // git that answers only once `open` is there.
+  const heldGit = (open: string): void => {
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const file = join(s.page.set.env!.PATH!.split(delimiter)[0]!, 'git');
+    writeFileSync(file, '#!/bin/sh\nuntil [ -e "' + open + '" ]; do sleep 0.01; done\nexec "' + real + '" "$@"\n');
+    chmodSync(file, 0o755);
+  };
+
+  it.each(['before', 'after'])('has the sessions that come %s the repositories while Brain still hangs', async (when) => {
+    set(['atline']);
+    s.entire.answer({ [STATUS]: hang, [SESSIONS]: { out: { sessions: [session('one', 'ada/atline')] } } });
+    const open = join(home, 'git-may-answer');
+    let answer = (): void => {};
+    if (when === 'before') heldGit(open);
+    s.broker = () => {
+      if (when === 'before') {
+        writeFileSync(open, '');
+        return { handles: {} };
+      }
+      return new Promise((go) => { answer = () => go({ handles: {} }); });
+    };
+    if (when === 'after') {
+      expect((await first(() => true)).sessions).toBeNull();
+      await until(() => s.entire.asked().includes(SESSIONS), () => answer());
+    }
+    const value = await first((v) => { answer(); return v.sessions !== null; });
+    expect(value).toMatchObject({ sessions: [{ id: 'one' }], repos: [{ asking: true }] });
+  });
+
+  it('says once that the counts cannot be kept, for two repositories', async () => {
+    set();
+    rmSync(home, { recursive: true });
+    writeFileSync(home, 'a file where the folder should be');
+    const { value } = await agents();
+    expect(value!.failed).toEqual([{ repo: '', text: 'the counts of memories could not be kept' }]);
+    expect(value!.repos.map((r) => [r.asking, r.memories])).toEqual([[false, null], [false, null]]);
   });
 
   const refused = { code: 1, out: { status: 500, detail: 'broken' } };

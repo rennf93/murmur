@@ -45,7 +45,7 @@ describe('what a page tells the notifications worker', () => {
     vi.doMock('../dashboard/jump.js', () => ({ openThread: opened }));
     vi.doMock('../dashboard/format.js', () => ({ nameOf: (h: string) => h.toUpperCase() }));
     vi.doMock('../dashboard/store.js', () => ({ loadInbox }));
-    const { state, redraw } = await load<{ state: { inbox: unknown }; redraw: (part: string) => void }>('state.js');
+    const { state, redraw } = await load<{ state: { inbox: unknown }; redraw: (part: string, ...args: unknown[]) => void }>('state.js');
     const { setKey } = await load<{ setKey: (key: string) => void }>('api.js');
     const notices = await load<{ watchNotices: () => void; clearNotices: () => void; canNotify: () => boolean }>('notices.js');
     notices.watchNotices();
@@ -57,6 +57,36 @@ describe('what a page tells the notifications worker', () => {
     };
     return { ...notices, setKey, state, said, store, register, inbox, redraw, opened, loadInbox, click: (data: unknown) => clicked({ data }) };
   }
+
+  it.each<[string, object, Parameters<typeof page>[0], number]>([
+    ['a message to the owner', { sender: 'ann', recipients: ['bo', 'sam'] }, { hidden: true }, 1],
+    ['a message the owner wrote elsewhere', { sender: 'sam', recipients: ['ann'] }, { hidden: true }, 1],
+    ['a message among others', { sender: 'ann', recipients: ['bo'] }, { hidden: true }, 0],
+    ['a page that is seen', { sender: 'ann', recipients: ['sam'] }, { hidden: false }, 0],
+    ['notifications that are off', { sender: 'ann', recipients: ['sam'] }, { hidden: true, on: false }, 0],
+  ])('asks what waits as soon as the stream brings it, without a timer: %s', async (_n, message, how, times) => {
+    const at = await page(how);
+    Object.assign(at.state, { owner: 'sam' });
+    at.redraw('message', message);
+    expect(at.loadInbox).toHaveBeenCalledTimes(times);
+  });
+
+  it('asks once more after the answer, however many messages came meanwhile, and again after one that failed', async () => {
+    const at = await page({ hidden: true });
+    Object.assign(at.state, { owner: 'sam' });
+    const ends: Array<() => void> = [];
+    at.loadInbox.mockImplementation(() => new Promise((done, fail) => { ends.push(ends.length ? done : () => fail(new Error('away'))); }));
+    const bring = (n: number): void => { for (let i = 0; i < n; i++) at.redraw('message', { sender: 'ann', recipients: ['sam'] }); };
+    bring(4);
+    expect(ends).toHaveLength(1);
+    for (const asked of [2, 2]) {
+      ends.at(-1)!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ends).toHaveLength(asked);
+    }
+    bring(1);
+    expect(ends).toHaveLength(3);
+  });
 
   it.each<[string, Parameters<typeof page>[0]]>([
     ['switched off', { on: false }],

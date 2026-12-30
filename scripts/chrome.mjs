@@ -105,6 +105,7 @@ export async function withChrome(prefix, use, patience = 120) {
       const page = (method, params) => send(method, params, sessionId);
       await page('Page.enable');
       await page('Runtime.enable');
+      // null: the same page again, as the reload button does.
       const goto = async (link) => {
         const loaded = new Promise((done) => {
           const l = (m) => {
@@ -115,7 +116,7 @@ export async function withChrome(prefix, use, patience = 120) {
           };
           listeners.add(l);
         });
-        await page('Page.navigate', { url: base + link });
+        await (link === null ? page('Page.reload') : page('Page.navigate', { url: base + link }));
         await loaded;
       };
       return { sessionId, page, goto, close: () => { silence.refresh(); return send('Target.closeTarget', { targetId }); } };
