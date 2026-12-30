@@ -4154,6 +4154,7 @@ describe('what the chat page asks for, over the wire', () => {
     const alice = await connectPeer(stack, { handle: 'alice' });
     const bob = await connectPeer(stack, { handle: 'bob' });
     const sent = await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'retry', kind: 'decision', references: ['a.ts'] });
+    await req<SendResult>(bob.client, { type: 'send', threadId: null, to: ['alice'], body: 'which one?', kind: 'question', newThread: true });
     const own = await req<SendResult>(alice.client, { type: 'send', threadId: null, to: ['alice'], body: 'own note', kind: 'fyi', newThread: true });
     const threads = await req<ThreadListEntry[]>(alice.client, { type: 'threads', participant: 'bob', kinds: ['decision'], text: 'RETRY' });
     expect(threads.map((t) => t.threadId)).toEqual([sent.threadId]);
@@ -5130,16 +5131,17 @@ describe('what the groups and sessions pages ask for, over the wire', () => {
     const groups = <T = GroupsResult[]>(msg: Record<string, unknown>): Promise<T> => req<T>(owner.client, { type: 'groups', ...msg });
     await groups({ action: 'create', name: 'crew', members: ['alpha', 'beta'] });
     const sent = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['@crew'], body: 'use tabs', kind: 'decision' });
+    const asked = await req<SendResult>(alpha.client, { type: 'send', threadId: null, to: ['beta'], body: 'tabs?', kind: 'question' });
     await groups({ action: 'rename', name: 'crew', to: 'builders' });
     await groups({ action: 'conversation', name: 'builders', threadId: null });
     await groups({ action: 'conversation', name: 'builders', threadId: sent.threadId });
     const [detailed] = await groups({ action: 'list', detail: true });
-    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 2, archived: [] });
+    expect(detailed).toMatchObject({ name: 'builders', threadId: sent.threadId, week: 3, unanswered: 1, archived: [] });
     expect(Object.keys((await groups({ action: 'list' }))[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
     const found = await req<SearchResult>(owner.client, { type: 'search', query: '', kinds: ['decision'], group: 'builders' });
     expect(found.hits.map((h) => h.id)).toEqual([sent.messageId]);
     const theirs = await req<InboxResult>(owner.client, { type: 'inbox', unreadOnly: true, handle: 'beta' });
-    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1 });
+    expect(theirs).toMatchObject({ handle: 'beta', unreadTotal: 1, threads: [{ threadId: asked.threadId }] });
     expect(theirs).not.toHaveProperty('upTo');
     expect(theirs).not.toHaveProperty('waits');
     expect(await req<InboxResult>(alpha.client, { type: 'inbox', unreadOnly: true, handle: 'alpha' })).toMatchObject({ handle: 'alpha' });

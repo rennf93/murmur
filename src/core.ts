@@ -1824,11 +1824,12 @@ export class MurmurCore {
   // Messages delivered to the handle, grouped by thread, most recently
   // active thread first. Per-thread unread counts come from the current
   // delivery states, so the sum matches unreadTotal in both filter modes.
-  // answerable is the view of someone else: without the kinds that ask for nothing.
+  // answerable is the view of someone else: only what waits for the session's answer.
   inbox(handle: string, unreadOnly: boolean, answerable = false): InboxResult {
     const found = this.store.inboxFor(handle, unreadOnly);
-    const messages = answerable ? found.messages.filter((m) => m.kind === null || !(CARD_KINDS as readonly string[]).includes(m.kind)) : found.messages;
-    const unreadTotal = answerable ? this.store.unansweredFor(handle) : found.unreadTotal;
+    const waits = answerable ? this.store.unansweredFor(handle) : null;
+    const messages = waits === null ? found.messages : found.messages.filter((m) => waits.includes(m.id));
+    const unreadTotal = waits?.length ?? found.unreadTotal;
     const byThread = new Map<number, MessageRow[]>();
     for (const row of messages) {
       const existing = byThread.get(row.threadId);
@@ -2270,7 +2271,7 @@ export class MurmurCore {
         unread: this.store.deliveryStatesForRecipient(peer.handle, UNREAD_STATES),
         ...(detail
           ? {
-            unanswered: this.store.unansweredFor(peer.handle),
+            unanswered: this.store.unansweredFor(peer.handle).length,
             backlog: this.store.backlog(peer.handle),
             archived: peer.archivedAt !== null && session === undefined && !live(peer.handle).online,
             createdAt: peer.createdAt,

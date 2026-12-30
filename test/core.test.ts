@@ -1656,13 +1656,13 @@ describe('mentions', () => {
 });
 
 describe('unanswered', () => {
-  it('counts unread without fyi and status, and only when asked for detail', () => {
+  it('counts what waits for an answer, and only when asked for detail', () => {
     register('alpha', 'beta');
-    for (const kind of [undefined, 'question', 'fyi', 'status'] as const) {
+    for (const kind of [undefined, 'question', 'fyi', 'answer', 'blocker'] as const) {
       core.send('alpha', { threadId: null, to: ['beta'], body: 'b ' + String(kind), ...(kind === undefined ? {} : { kind }) });
     }
     const beta = (detail?: boolean) => core.status(() => ({ online: false }), detail).peers.find((p) => p.handle === 'beta');
-    expect(beta(true)).toMatchObject({ unread: 4, unanswered: 2 });
+    expect(beta(true)).toMatchObject({ unread: 5, unanswered: 2 });
     expect(beta()).not.toHaveProperty('unanswered');
   });
 
@@ -3710,8 +3710,8 @@ describe('what the groups page reads', () => {
     core.send('me', { threadId: ask.threadId, to: ['outsider', 'alpha'], body: 'fyi', kind: 'fyi' });
     store.setArchived(['old'], now);
     const [crew, quiet] = core.groups('list', undefined, undefined, { detail: true });
-    // unanswered: the first and the question, for alpha and old; the card and the outsider do not count.
-    expect(crew).toMatchObject({ lastAt: now, last: { sender: 'me', firstLine: 'fyi' }, week: 2, unanswered: 4, archived: ['old'] });
+    // unanswered: the question, for alpha; nobody waits for the archived one.
+    expect(crew).toMatchObject({ lastAt: now, last: { sender: 'me', firstLine: 'fyi' }, week: 2, unanswered: 1, archived: ['old'] });
     expect(quiet).toMatchObject({ lastAt: null, last: null, week: 0, unanswered: 0, archived: [] });
     expect(Object.keys(core.groups('list')[0]!)).toEqual(['name', 'members', 'createdAt', 'threadId']);
   });
@@ -3746,14 +3746,16 @@ describe('what the groups page reads', () => {
     expect(of(false)).not.toHaveProperty('sessionId');
   });
 
-  it('gives another the unanswered of a session, without cards', () => {
+  it('gives another what waits for a session, not what it wrote under or what asks nothing', () => {
     register('me', 'alpha');
-    core.send('me', { threadId: null, to: ['alpha'], body: 'ask' });
+    core.send('me', { threadId: null, to: ['alpha'], body: 'ask', kind: 'question' });
     core.send('me', { threadId: null, to: ['alpha'], body: 'card', kind: 'fyi' });
+    const { threadId } = core.send('me', { threadId: null, to: ['alpha'], body: 'asked before', kind: 'question', newThread: true }).result;
+    core.send('alpha', { threadId, to: ['me'], body: 'here you are' });
     const other = core.inbox('alpha', true, true);
     expect(other.unreadTotal).toBe(1);
     expect(other.threads.flatMap((t) => t.messages.map((m) => m.firstLine))).toEqual(['ask']);
-    expect(core.inbox('alpha', true).unreadTotal).toBe(2);
+    expect(core.inbox('alpha', true).unreadTotal).toBe(3);
   });
 
   it('finds the decisions of a group since a time, the replaced ones marked', () => {
@@ -4426,7 +4428,7 @@ describe('a tag reaches what it names', () => {
     send('boss', ['ben'], '@everyone which way?', { kind: 'question' , dashboard: true });
     advance(6 * 60_000);
     expect(core.threadList(10)[0]?.waitsFor).toEqual([]);
-    expect(store.unansweredFor('cam')).toBe(0);
+    expect(store.unansweredFor('cam')).toEqual([]);
     expect(core.threadList(10, undefined, undefined, { group: 'team-docs' })).toEqual([]);
     expect(core.groups('list', undefined, undefined, { detail: true }).map((g) => g.unanswered)).toEqual([0, 0]);
   });

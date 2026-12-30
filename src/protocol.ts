@@ -448,7 +448,7 @@ export interface PeerStatus {
   // Where the peer's newest live session was started, and on which machine (host label).
   cwd: string | null;
   machine: string | null;
-  // Only with detail: unread without fyi and status.
+  // Only with detail: what waits for its answer, by the rule of the waiting filter.
   unanswered?: number;
   // Only with detail: deliveries that count toward the inbox cap, whether it
   // is archived, when it was first seen, how many sessions held the name and
@@ -514,8 +514,8 @@ export interface GroupsResult {
   description?: string;
   note?: string;
   // The rest only with detail. The latest message and how many in the last 7
-  // days are of the group's own threads; unanswered counts the deliveries there
-  // and in threads that asked it that a member has not answered, without fyi and status.
+  // days are of the group's own threads; unanswered counts what waits there and
+  // in threads that asked it for the answer of a member.
   lastAt?: number | null;
   last?: { sender: string; firstLine: string } | null;
   week?: number;

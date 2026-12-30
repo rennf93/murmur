@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **Unanswered** counts only what waits for a session: a question, an action or a blocker it has not read, in an open thread where it has written nothing since. It counted every message a session had not marked as read, also plain answers and questions it had answered in the thread, so a session that owed nothing could show hundreds. The number beside a session in the sidebar, on **Sessions** and among a group's members, and the list on the session's page now follow the rule of **Who is waiting on whom**.
+
 ## [0.20.0] - 2026-12-30
 
 ### Added

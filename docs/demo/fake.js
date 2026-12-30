@@ -501,7 +501,6 @@ const summary = (m) => ({
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
 const UNREAD = ['queued', 'sent', 'delivered'];
-const asks = (m) => m.kind !== 'fyi' && m.kind !== 'status';
 const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.recipient === handle && UNREAD.includes(d.state)));
 const subject = (threadId) => shown(threadId).label;
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
@@ -722,7 +721,7 @@ function snippetOf(m, words, paged, lead = 60) {
 
 function inbox(q) {
   const handle = q.get('handle') || OWNER;
-  const mine = waitsFor(handle).filter((m) => handle === OWNER || asks(m));
+  const mine = waitsFor(handle).filter((m) => handle === OWNER || waitingOn(m).includes(handle));
   const ids = [...new Set(mine.map((m) => m.threadId))];
   return {
     handle,
@@ -758,7 +757,7 @@ function statusOf(p) {
     idleSince: p.presence === 'idle' ? since : null,
     lastActivityAgeMs: p.presence === 'offline' ? at - since : 5000,
     unread: waiting.length,
-    unanswered: waiting.filter((m) => asks(m) && !m.everyone).length,
+    unanswered: waiting.filter((m) => waitingOn(m).includes(p.handle)).length,
     backlog: waiting.filter((m) => !m.everyone && m.deliveries.some((d) => d.recipient === p.handle && UNREAD.includes(d.state) && d.state !== 'delivered')).length,
     archived: p.archived,
     createdAt: ago(30 * 1440),
@@ -786,7 +785,7 @@ function groupList(detail) {
       lastAt: last ? last.createdAt : null,
       last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
       week: own.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
-      unanswered: messages.filter((m) => asks(m) && !m.everyone && covered.has(m.threadId)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      unanswered: messages.filter((m) => covered.has(m.threadId)).flatMap(waitingOn).filter((h) => g.members.includes(h)).length,
       archived: g.members.filter((h) => peer(h).archived).sort(),
       threads: [...threads].filter(([, t]) => t.group === g.name && !t.archived).length,
       waiting: [...covered].filter((id) => !threads.get(id).archived && waitingIn(inThread(id)).length).length,
