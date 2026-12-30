@@ -132,6 +132,22 @@ describe('a search for memories', () => {
     expect([lib.titleSays(query), lib.noneSays(query, { brain, failed })]).toEqual([title, none]);
   });
 
+  it('names a repository short, and whole where two have the same short name', () => {
+    expect(lib.namesOf(['ada/harbor', 'ada/kite', 'eve/harbor'])).toEqual(['ada/harbor', 'kite', 'eve/harbor']);
+    expect([1, 16].map(lib.repositoriesSays)).toEqual(['1 repository', '16 repositories']);
+  });
+
+  const got = (at: number | null, asking = false): object => ({ got: { at, asking } });
+  it.each<[string, object[], object | null]>([
+    ['nothing is open', [], null],
+    ['one has no answer yet', [got(2), {}], { asking: true }],
+    ['one is asking', [got(2), got(3, true)], { asking: true }],
+    ['all have one: the oldest', [got(3), got(2), got(null)], { at: 2, asking: false }],
+    ['murmur answered none', [{ failed: new Error('gone') }], null],
+  ])('says how old what is open is when %s', (_what, held, expected) => {
+    expect(lib.askedOf(held)).toEqual(expected);
+  });
+
   it('puts the rows of a repository together, however its name is written', () => {
     const rows = ['ada/harbor', 'ada/kite', 'Ada/Harbor'].map((repo, i) => ({ repo, id: i }));
     expect(lib.byRepo(rows).map((group: Array<{ id: number }>) => group.map((m) => m.id))).toEqual([[0, 2], [1]]);

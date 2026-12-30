@@ -2316,6 +2316,49 @@ describe('the Entire page asks', () => {
   });
 });
 
+describe('a shut group of reviews', () => {
+  it('is looked at when it is opened, not for a search, and not once it is shut again', async () => {
+    let approval: boolean | null = null;
+    let asking = false;
+    const rows = (): object[] => [{ owner: 'ada', repo: 'harbor', number: 7, pr: 107, title: 'Show the tides', group: 'quiet', approval, conflict: 'clean', sessions: [], at: 1 }];
+    const got = await open('entire', () => ({ value: { rows: rows(), failed: [] }, at: 1, asking }));
+    const asked = async (act: () => unknown): Promise<string[]> => {
+      const before = got.asked.length;
+      await act();
+      await new Promise((r) => setImmediate(r));
+      return got.asked.slice(before).filter((u) => u.includes('api/entire'));
+    };
+    const top = (): string => got.host.find((n) => n.attrs['aria-label'] === 'Needs you')[0]!.textContent;
+    const search = got.host.find((n) => n.tag === 'input')[0]!;
+    const type = (words: string) => (): void => { Object.assign(search, { value: words }); search.listeners.input!(); };
+    expect(top()).toBe('Nothing is in progress Not looked at yet: 1 in the closed groups. Open a group to look.');
+    expect(await asked(type('tides'))).toEqual([]);
+    expect(by(got.host, 'g:quiet')!.attrs['aria-expanded']).toBe('true');
+    expect(await asked(() => press(got.host, 'g:quiet'))).toEqual([]);
+    expect(await asked(type(''))).toEqual([]);
+    asking = true;
+    // Before the server has answered it does not say that it could not look.
+    const opened = asked(() => press(got.host, 'g:quiet'));
+    expect(top()).toBe('Still looking at 1 of 1.');
+    expect(by(got.host, 'g:quiet')!.textContent).toContain('still looking');
+    expect(await opened).toEqual(['/api/entire/reviews?groups=quiet']);
+    [asking, approval] = [false, false];
+    expect(await asked(() => got.page.refresh())).toEqual(['/api/entire/reviews?groups=quiet']);
+    expect(top()).toBe('Nothing needs you');
+    expect(await asked(() => press(got.host, 'g:quiet'))).toEqual([]);
+    expect(await asked(() => got.host.find((n) => n.tag === 'button' && n.textContent === 'Refresh')[0]!.listeners.click!())).toEqual(['/api/entire/reviews?again=1']);
+  });
+
+  it('is still being looked at when an older question is answered', async () => {
+    const rows = [{ owner: 'ada', repo: 'harbor', number: 7, pr: 107, title: 'Show the tides', group: 'quiet', approval: null, conflict: 'clean', sessions: [], at: 1 }];
+    const got = await open('entire', (url: string) => (url.includes('groups=') ? new Promise(() => {}) : { value: { rows, failed: [] }, at: 1, asking: false }));
+    got.host.find((n) => n.tag === 'button' && n.textContent === 'Refresh')[0]!.listeners.click!();
+    press(got.host, 'g:quiet');
+    await new Promise((r) => setImmediate(r));
+    expect(got.host.find((n) => n.attrs['aria-label'] === 'Needs you')[0]!.textContent).toBe('Still looking at 1 of 1.');
+  });
+});
+
 describe('a review that could not be asked for', () => {
   it('says so in its own place and asks again when told', async () => {
     const got = await open('entire', (url: string) => {

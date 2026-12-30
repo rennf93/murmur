@@ -7,7 +7,7 @@ import type { Answer, EntireOptions, Failed, Fields } from './entire-api.js';
 import type { Project } from './entire-view.js';
 import { readObject } from './jsonfile.js';
 import { findTool, runTool } from './models.js';
-import { pooled } from './work.js';
+import { git, pooled } from './work.js';
 import type { Repo } from './work.js';
 
 const AGAIN = 'search for this memory again';
@@ -15,8 +15,9 @@ const NOWHERE = 'it is not known in which region of Entire its memories are';
 // So many of its own words find a memory, and so far down the replaced ones are looked for.
 const Q_MAX = 300;
 const WIDE = ['--k', '20', '--all'];
-// Without a search so many of each repository, and so many of the one that is chosen.
-const NEWEST_EACH = 3;
+// What `remember` takes; any other it works out from the text.
+export const KINDS = ['decision', 'invariant', 'gotcha', 'preference', 'convention'];
+// Without a search so many of the one repository asked for.
 const NEWEST = 50;
 // Brain's list names every memory of a repository: 46 MB in 1.6 s for 28,000.
 const LIST_BYTES = 256 * 1024 * 1024;
@@ -95,6 +96,9 @@ function byRepo(rows: Memory[]): Memory[][] {
   return [...groups.values()];
 }
 
+// One checkout stands for a repository, however many there are.
+const oneEach = (checkouts: Repo[]): Repo[] => [...new Map(checkouts.map((r) => [r.name.toLowerCase(), r])).values()];
+
 const keyOf = (repo: string, id: string): string => repo.toLowerCase() + ' ' + id;
 
 // What each place said of one memory, never merged: one place says nothing about the other.
@@ -169,7 +173,7 @@ export type Where = 'here' | 'online';
 
 export interface Memories {
   q: string;
-  // What came first stands first: later answers go below. Without a search the newest first, one repository after the other.
+  // What came first stands first: later answers go below. Without a search the newest first.
   rows: Memory[];
   // repo is '' for what is not about one repository.
   failed: Array<{ repo: string; where: Where; text: string }>;
@@ -182,6 +186,27 @@ export interface Memories {
   // ENTIRE_BRAIN_NO_EGRESS: nothing is asked online.
   noEgress: boolean;
   // Seen in any search since the dashboard runs.
+  kinds: string[];
+}
+
+// The repositories whose memories can be opened.
+export interface Repositories {
+  // Those with a checkout here first, the one with the newest commit on top; then those that are only online, by name.
+  rows: Array<{
+    // owner/name.
+    repo: string;
+    here: boolean;
+    online: boolean;
+    // When the newest commit of its branches here was made; null without one.
+    at: number | null;
+  }>;
+  // False: Brain is not on this computer.
+  brain: boolean;
+  // ENTIRE_BRAIN_NO_EGRESS: nothing is asked online, so none is only online.
+  noEgress: boolean;
+  // Why it cannot be said where Brain keeps them.
+  failed: Memories['failed'];
+  // As in Memories, with those Brain takes for a new one.
   kinds: string[];
 }
 
@@ -361,7 +386,32 @@ export class Brain {
     return region === undefined ? failed('unknown', NOWHERE) : { ok: true, value: { id: c!.id, region } };
   }
 
+  async repositories(again: boolean): Promise<Repositories> {
+    const checkouts = await this.o.repos(again);
+    const newest = new Map(oneEach(checkouts).map(({ name }) => [name.toLowerCase(), { repo: name, at: null as number | null }]));
+    const [{ brain, data, trouble }] = await Promise.all([this.data(checkouts, again), pooled(checkouts, async ({ dir, name }) => {
+      const out = await git(dir, ['for-each-ref', '--sort=-committerdate', '--count=1', '--format=%(committerdate:unix)', 'refs/heads'], this.o.set).catch(() => '');
+      const row = newest.get(name.toLowerCase())!;
+      row.at = Math.max(row.at ?? 0, Number(out.trim()) * 1000) || null;
+    })]);
+    const dated = [...newest.values()];
+    const kinds = [...new Set([...KINDS, ...this.kinds])].sort();
+    const { noEgress } = this;
+    const failed: Memories['failed'] = trouble === undefined ? [] : [{ repo: '', where: 'here', text: trouble }];
+    if (!brain) return { rows: [], brain, noEgress, failed, kinds };
+    const connected = noEgress || data === null ? [] : await connectedIn(data);
+    const online = new Set(connected.map((c) => c.repo.toLowerCase()));
+    const here = new Set(dated.map((r) => r.repo.toLowerCase()));
+    const rows = [
+      ...dated.map(({ repo, at }) => ({ repo, here: true, online: online.has(repo.toLowerCase()), at })),
+      ...connected.filter((c) => !here.has(c.repo.toLowerCase())).map(({ repo }) => ({ repo, here: false, online: true, at: null })),
+    ].sort((a, b) => Number(b.here) - Number(a.here) || (b.at ?? 0) - (a.at ?? 0) || a.repo.localeCompare(b.repo));
+    return { rows, brain, noEgress, failed, kinds };
+  }
+
   async search(name: string, query: MemoryQuery, again: boolean, put: (value: Memories) => void): Promise<Answer<Memories>> {
+    // Several repositories can be open at once, so opening one ends nothing.
+    if (query.q === '') return { ok: true, value: await this.gather(query, again, this.o.set.signal, put) };
     this.running?.abort();
     const mine = new AbortController();
     this.running = mine;
@@ -385,12 +435,7 @@ export class Brain {
     const { noEgress } = this;
     const newest = q === '';
     const counts: Memories['counts'] = {};
-    const shown = (): Memory[] => {
-      if (!newest) return rows;
-      const sorted = [...rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-      if (repo !== undefined) return sorted.slice(0, NEWEST);
-      return byRepo(sorted).flatMap((group) => group.slice(0, NEWEST_EACH));
-    };
+    const shown = (): Memory[] => (newest ? [...rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, NEWEST) : rows);
     const wanted = (name: string): boolean => repo === undefined || name.toLowerCase() === repo.toLowerCase();
     let brain = true;
     let pending: Memory[] = [];
@@ -433,17 +478,16 @@ export class Brain {
       if (!wrong.some((w) => w.repo === entry.repo && w.where === where && w.text === entry.text)) wrong.push(entry);
     };
 
-    const checkouts = await this.o.repos(again);
-    const { brain: there, data, trouble } = await this.data(checkouts, again);
+    // The list of repositories looks for both anew; an opening takes what that found.
+    const checkouts = await this.o.repos(again && !newest);
+    const { brain: there, data, trouble } = await this.data(checkouts, again && !newest);
     brain = there;
     if (trouble !== undefined) fail('', 'here', failed('unknown', trouble));
 
     const here = async (): Promise<void> => {
       if (!brain) return;
-      // One checkout stands for a repository, however many there are.
-      const each = new Map(checkouts.filter((r) => wanted(r.name)).map((r) => [r.name.toLowerCase(), r]));
       const flags = [...(all === true ? ['--all'] : []), ...(kind === undefined ? [] : ['--kind=' + kind])];
-      await pooled([...each.values()], async (checkout) => {
+      await pooled(oneEach(checkouts.filter((r) => wanted(r.name))), async (checkout) => {
         if (signal.aborted) return;
         asked.here += 1;
         const got = await (newest ? this.newest(flags, checkout, counts, signal) : this.recall(q, ['--k', '5', ...flags], checkout, signal));

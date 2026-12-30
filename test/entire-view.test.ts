@@ -3,7 +3,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeOf, takenAlong } from '../src/entire-view.js';
-import type { Asked, Review, Reviews } from '../src/entire-view.js';
+import type { Asked, Review, ReviewRow, Reviews } from '../src/entire-view.js';
 import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, entirePage, fakeService, gate, listPath, onlineMemory, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
 import { fromChild, newRepo } from './fixtures/tools.js';
@@ -41,7 +41,10 @@ afterEach(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const reviews = (): Promise<Asked<Reviews>> => settled(page, () => page.reviews());
+type Group = ReviewRow['group'];
+const both: Group[] = ['quiet', 'updates'];
+// `groups`: those that are open on the page.
+const reviews = (...groups: Group[]): Promise<Asked<Reviews>> => settled(page, () => page.reviews(false, groups));
 const review = (): Promise<Asked<Review>> => settled(page, () => page.review('ada', 'harbor', 7));
 
 describe('the open reviews', () => {
@@ -61,7 +64,7 @@ describe('the open reviews', () => {
       author: null, group: 'progress', approval: true, sessions: [],
     });
     expect(value!.rows[3]).toMatchObject({ pr: null, readiness: 'unknown', conflict: 'unknown', code: false });
-    // With the list, with what those in progress add, and with the rest.
+    // With the list, with what those in progress add, and with the sessions.
     expect(page.told).toEqual(['reviews', 'reviews', 'reviews']);
   });
 
@@ -80,14 +83,51 @@ describe('the open reviews', () => {
     const looks = (): number[] => entire.asked().filter((a) => a.startsWith(at)).map((a) => Number(a.slice(at.length))).sort();
     beforeEach(() => entire.answer(four));
 
-    it('and are not known to need nobody before that, past the most that are looked at, or when one cannot be asked', async () => {
+    it('those in progress at once, a group once it is open, and what is not looked at is not known to need nobody', async () => {
+      expect([wanted(await reviews()), looks()]).toEqual([{ 1: true, 2: null, 3: null, 4: null }, [1]]);
+      expect(page.reviews(false, ['quiet']).asking).toBe(true);
+      // Somebody who has not opened it waits for nothing.
+      expect(page.reviews().asking).toBe(false);
+      expect([wanted(await reviews('quiet')), looks()]).toEqual([{ 1: true, 2: true, 3: true, 4: null }, [1, 2, 3]]);
+      expect([wanted(await reviews(...both)), looks()]).toEqual([{ 1: true, 2: true, 3: true, 4: true }, [1, 2, 3, 4]]);
+      // Shut again, what was found stays.
+      expect([wanted(await reviews()), looks()]).toEqual([{ 1: true, 2: true, 3: true, 4: true }, [1, 2, 3, 4]]);
+    });
+
+    it('and what a shut group was found to be is no longer known after an hour', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+      await reviews(...both);
+      vi.setSystemTime(Date.now() + 3_599_000);
+      expect([wanted(await reviews()), looks()]).toEqual([{ 1: true, 2: true, 3: true, 4: true }, [1, 1, 2, 3, 4]]);
+      vi.setSystemTime(Date.now() + 1000);
+      expect([wanted(await reviews()), looks()]).toEqual([{ 1: true, 2: null, 3: null, 4: null }, [1, 1, 2, 3, 4]]);
+    });
+
+    it('not at once again those that failed in a round of over a minute', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+      const no = { code: 1, out: { status: 500, detail: 'x' } };
+      entire.answer({ [at + '2']: no, [at + '3']: no });
+      await reviews();
+      const slow = (): Promise<string> => {
+        vi.setSystemTime(Date.now() + 61_000);
+        return Promise.resolve(ACCOUNT);
+      };
+      vi.spyOn(page, 'account').mockImplementationOnce(slow).mockImplementationOnce(slow);
+      expect(wanted(await reviews('quiet'))).toEqual({ 1: true, 2: null, 3: null, 4: null });
+      // The list was due by then, and with it the one in progress.
+      expect(looks()).toEqual([1, 1, 2, 3]);
+    });
+
+    it('so many of a group, and one that cannot be asked again after a minute', async () => {
       page.stop();
-      page = entirePage(join(root, 'bin' + String(n)), root, { lookMax: 3 });
+      page = entirePage(join(root, 'bin' + String(n)), root, { lookMax: 1 });
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
       entire.answer({ [at + '2']: { code: 1, out: { status: 500, detail: 'x' } } });
-      page.reviews();
-      await new Promise<void>((go) => page.next.push(go));
-      expect([page.reviews().asking, wanted(page.reviews())]).toEqual([true, { 1: null, 2: null, 3: null, 4: null }]);
-      expect(wanted(await reviews())).toEqual({ 1: true, 2: null, 3: true, 4: null });
+      expect(wanted(await reviews('quiet'))).toEqual({ 1: true, 2: null, 3: null, 4: null });
+      entire.answer(four);
+      expect([wanted(await reviews('quiet')), looks()]).toEqual([{ 1: true, 2: null, 3: null, 4: null }, [1, 2]]);
+      vi.setSystemTime(Date.now() + 60_000);
+      expect(wanted(await reviews('quiet'))).toEqual({ 1: true, 2: true, 3: null, 4: null });
     });
 
     it.each<[string, number, boolean, object, number[]]>([
@@ -95,22 +135,31 @@ describe('the open reviews', () => {
       ['all after an hour', 3_600_000, true, {}, [1, 2, 3, 4]], ['all when the owner asks', 0, false, {}, [1, 2, 3, 4]],
     ])('and again only when it can differ: %s', async (_, later, look, replies, again) => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
-      expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: true, 4: true });
+      expect(wanted(await reviews(...both))).toEqual({ 1: true, 2: true, 3: true, 4: true });
       const before = looks().length;
       entire.answer({ ...replies, ...Object.fromEntries([1, 2, 3, 4].map((i) => [at + String(i), { out: detail(i, { ready_for_review: false }) }])) });
       vi.setSystemTime(Date.now() + Math.max(later, 60_000));
-      page.reviews(!look);
-      const after = await reviews();
+      // Until the new answer the old one stands.
+      if (!look) expect(wanted(page.reviews(true, both))).toEqual({ 1: true, 2: true, 3: true, 4: true });
+      const after = await reviews(...both);
       expect(looks().slice(before).length).toBe(again.length);
       expect(wanted(after)).toEqual(Object.fromEntries([1, 2, 3, 4].map((i) => [i, !again.includes(i)])));
     });
 
+    it('and on the owner\'s word only what is open', async () => {
+      await reviews(...both);
+      const before = looks().length;
+      page.reviews(true, ['updates']);
+      await reviews('updates');
+      expect(looks()).toHaveLength(before + 2);
+    });
+
     it('and after a decision that one alone', async () => {
-      await reviews();
+      await reviews(...both);
       const before = looks().length;
       entire.answer({ [at + '3']: { out: detail(3, { ready_for_review: false }) } });
       page.renew('Ada', 'harbor', 3, true);
-      expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: false, 4: true });
+      expect(wanted(await reviews(...both))).toEqual({ 1: true, 2: true, 3: false, 4: true });
       expect(looks()).toHaveLength(before + 2);
     });
 
@@ -147,17 +196,18 @@ describe('the open reviews', () => {
     const hold = (): Promise<void> => new Promise((release) => { go = release; });
     let held = hold();
     broker = (msg) => (msg.action === 'list' ? held.then(() => ({ commits: [madeBy(1, ['on ' + String(msg.branch)])] })) : { peers: [], commits: [], handles: {} });
-    await fromChild(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, true]));
+    await fromChild(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, null]));
     await new Promise((next) => setImmediate(next));
     expect(page.reviews().asking).toBe(true);
     go();
-    const both = [['on feat/tides'], ['on feat/boats']];
+    const named = [['on feat/tides'], ['on feat/boats']];
     const { value } = await reviews();
-    expect(value!.rows.map((r) => r.sessions)).toEqual(both);
+    expect(value!.rows.map((r) => r.sessions)).toEqual(named);
     held = hold();
+    const told = page.told.length;
     page.reviews(true);
-    await fromChild(() => expect(page.reviews().value).not.toBe(value));
-    expect([page.reviews().asking, page.reviews().value!.rows.map((r) => r.sessions)]).toEqual([true, both]);
+    await fromChild(() => expect(page.told.length).toBeGreaterThan(told));
+    expect([page.reviews().asking, page.reviews().value!.rows.map((r) => r.sessions)]).toEqual([true, named]);
     go();
     await reviews();
   });
@@ -249,12 +299,39 @@ describe('an answer', () => {
     expect(await review()).toMatchObject({ value: null, trouble: { why: 'unknown' } });
   });
 
-  it('is dropped when forty others were looked at since', async () => {
+  it('is dropped when forty others were looked at since, a minute after it was asked for', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
     await reviews();
+    vi.setSystemTime(Date.now() + 60_000);
     entire.answer({ 'project list --json': { code: 1, out: { status: 404, detail: 'x' } } });
     for (let i = 1; i <= 40; i += 1) page.review('bay', 'none', i);
     // Still being asked, so all of them stay; the one that is done goes.
     expect(page.reviews().value).toBeNull();
+  });
+
+  it('stays as long as it counts, also with more than forty that stand open', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const search = vi.spyOn(page.brain, 'search').mockResolvedValue({ ok: true, value: { rows: [] } as never });
+    const read = (): boolean[] => Array.from({ length: 45 }, (_, i) => page.memories({ q: '', repo: 'bay/r' + String(i) })).map((a) => a.value !== null && !a.asking);
+    for (const later of [0, 0, 0, 599_000]) {
+      read();
+      await new Promise(setImmediate);
+      vi.setSystemTime(Date.now() + later);
+    }
+    expect(read()).not.toContain(false);
+    expect(search).toHaveBeenCalledTimes(45);
+  });
+
+  it('counts from its end, else one that took over a minute would be asked for again and again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    const list = vi.spyOn(page.brain, 'repositories').mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 61_000);
+      return { rows: [], brain: true, noEgress: false, failed: [], kinds: [] };
+    });
+    page.repositories();
+    await new Promise(setImmediate);
+    expect(page.repositories().asking).toBe(false);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 });
 

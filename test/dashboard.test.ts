@@ -1721,10 +1721,10 @@ describe('the Entire page', () => {
     access.set({ sharing: true });
     const [ours, theirs] = [await stream(d), await stream(d, key, true)];
     try {
-      expect((await call(d, 'GET', '/api/entire/reviews')).body).toEqual({ value: null, at: null, asking: true, noEgress: false });
+      expect((await call(d, 'GET', '/api/entire/reviews')).body).toEqual({ value: null, at: null, asking: true });
       const told = 'event: entire\ndata: {"part":"reviews"}\n\n';
       await Promise.all([ours.until(told), theirs.until(told)]);
-      expect((await call(d, 'GET', '/api/entire/reviews', { remote: true })).body).toMatchObject({ value: { rows: [{ owner: 'ada', repo: 'harbor', number: 7 }] } });
+      expect((await call(d, 'GET', '/api/entire/reviews?groups=quiet%2Cupdates%2Cx', { remote: true })).body).toMatchObject({ value: { rows: [{ owner: 'ada', repo: 'harbor', number: 7 }] } });
       expect((await call(d, 'GET', '/api/entire/review?owner=ada&repo=harbor&number=7&again=1')).body).toMatchObject({ value: null, asking: true });
       await ours.until('event: entire\ndata: {"part":"review/ada/harbor/7"}\n\n');
       expect((await call(d, 'GET', '/api/entire/review?owner=ada&repo=harbor&number=7')).body).toMatchObject({ value: { title: 'Show the tides' } });
@@ -1756,7 +1756,7 @@ describe('the Entire page', () => {
     expect(entire.asked().filter((a) => a === APPROVALS)).toHaveLength(1);
   });
 
-  it.each(['/memory?id=fact:1&repo=ada/harbor', '/memory?repo=ada/harbor', '/memory?id=' + FACT_ID(1), '/memory?id=' + FACT_ID(1) + '&repo=../x', '/memories?q=' + 'x'.repeat(301)])('asks nothing for %s', async (path) => {
+  it.each(['/memory?id=fact:1&repo=ada/harbor', '/memory?repo=ada/harbor', '/memory?id=' + FACT_ID(1), '/memory?id=' + FACT_ID(1) + '&repo=../x', '/memories?q=' + 'x'.repeat(301), '/memories', '/memories?q=%20&kind=gotcha'])('asks nothing for %s', async (path) => {
     expect(code(await call(d, 'GET', '/api/entire' + path))).toBe('bad_request');
     expect(entire.asked().filter((a) => /^brain |fact:|memories\?q=/.test(a))).toEqual([]);
   });
@@ -1774,7 +1774,8 @@ describe('the Entire page', () => {
       }
     };
     try {
-      expect(await settled('/api/entire/memories', 'memories')).toMatchObject({ value: { q: '', rows: [], counts: {} } });
+      expect(await settled('/api/entire/repositories', 'repositories')).toMatchObject({ value: { rows: [], noEgress: false } });
+      expect(await settled('/api/entire/memories?repo=ada/harbor', 'memories')).toMatchObject({ value: { q: '', rows: [], counts: {} } });
       expect(await settled('/api/entire/memories?q=tide&repo=ada/harbor&kind=gotcha&all=1', 'memories')).toMatchObject({ value: { q: 'tide', rows: [], kinds: [] } });
       expect(await settled('/api/entire/memory?id=' + FACT_ID(1) + '&repo=ada/harbor', 'memory/ada/harbor/' + FACT_ID(1))).toMatchObject({ value: null, trouble: { text: 'search for this memory again' } });
       expect(await settled('/api/entire/agents', 'agents')).toMatchObject({ value: { repos: [], sessions: [] } });

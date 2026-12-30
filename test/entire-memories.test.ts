@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -301,7 +302,7 @@ describe('the memories without a search', () => {
   const none = { out: { label: 'memories', count: 0 } };
   const first = (query: Partial<MemoryQuery> = {}): Promise<Asked<Memories>> => ask({ q: ' ', ...query });
 
-  it('are the 3 newest of each repository, the one with the newest first, each once, with how many it has here', async () => {
+  it('are the 50 newest of the repository asked for, each once, with how many it has here', async () => {
     set(['harbor', 'kite']);
     s.entire.answer({
       // Brain names a memory under each of its paths.
@@ -309,11 +310,10 @@ describe('the memories without a search', () => {
       ['kite: ' + tree()]: { out: { count: 60, facts: Array.from({ length: 60 }, (_, i) => local(100 + i, { created_at: new Date(Date.UTC(2026, 11, 8, 0, i)).toISOString() })) } },
       [probe(50)]: items(onlineMemory(4)), [newest(50)]: items(onlineMemory(4, { recordCreatedAt: '2026-12-07T10:00:00Z' }), onlineMemory(2, { recordCreatedAt: '2026-12-09T10:00:00Z' })),
     });
-    const { value } = await first();
-    expect(value!.rows.map((r) => [r.repo, r.id, r.here, r.online])).toEqual([
-      ['ada/harbor', FACT_ID(2), true, true], ['ada/harbor', FACT_ID(4), false, true], ['ada/harbor', FACT_ID(1), true, false],
-      ['ada/kite', FACT_ID(159), true, false], ['ada/kite', FACT_ID(158), true, false], ['ada/kite', FACT_ID(157), true, false]]);
-    expect(value).toMatchObject({ q: '', failed: [], asked: { here: 2, online: 1 }, counts: { 'ada/harbor': 4, 'ada/kite': 60 }, kinds: ['gotcha'] });
+    const { value } = await first({ repo: 'ada/harbor' });
+    expect(value!.rows.map((r) => [r.id, r.here, r.online])).toEqual([
+      [FACT_ID(2), true, true], [FACT_ID(4), false, true], [FACT_ID(1), true, false], [FACT_ID(5), true, false], [FACT_ID(3), true, false]]);
+    expect(value).toMatchObject({ q: '', failed: [], asked: { here: 1, online: 1 }, counts: { 'ada/harbor': 4 }, kinds: ['gotcha'] });
     expect(asked('brain recall')).toEqual([]);
     const one = (await first({ repo: 'ada/kite' })).value!;
     expect([one.rows.length, one.rows[0]!.id, one.rows[49]!.id]).toEqual([50, FACT_ID(159), FACT_ID(110)]);
@@ -379,13 +379,79 @@ describe('the memories without a search', () => {
     expect((await first()).value).toMatchObject({ failed: [], rows: [{ id: FACT_ID(1) }] });
   });
 
-  it('give way to a search, which shows nothing of them', async () => {
+  it('end neither each other nor a search, and are not ended by one', async () => {
+    set();
+    s.entire.answer({ [tree()]: none, [recall('tide')]: facts(local(1)) });
+    let release = (): void => {};
+    const held = new Promise<void>((go) => { release = go; });
+    const projects = vi.spyOn(s.page, 'projects').mockImplementation(async () => { await held; return { ok: true, value: [] }; });
+    const looks = [{ q: '', repo: 'ada/harbor' }, { q: 'tide' }, { q: '', repo: 'ada/kite' }].map((query) => () => s.page.memories(query));
+    looks.forEach((look) => look());
+    await until(() => projects.mock.calls.length === 3);
+    release();
+    for (const look of looks) expect((await s.settled(look)).trouble).toBeUndefined();
+    expect(asked(tree())).toHaveLength(2);
+  });
+
+  it('look for no checkouts and no folder of Brain again, also when the owner asks', async () => {
     set(['harbor']);
-    s.entire.answer({ [tree()]: { hang: true }, [recall('tide')]: facts(local(1)) });
-    s.page.memories({ q: '' });
-    await until(() => asked(tree()).length === 1);
-    expect((await ask()).value!.rows).toHaveLength(1);
-    expect((await s.settled(() => (s.entire.answer({ [tree()]: none }), s.page.memories({ q: '' })))).value!.rows).toEqual([]);
+    s.entire.answer({ [tree()]: none });
+    await first({ repo: 'ada/harbor' });
+    await ask({ q: '', repo: 'ada/harbor' }, true);
+    expect([asked(tree()).length, asked('brain path').length]).toEqual([2, 1]);
+    expect(vi.mocked(s.page.repos).mock.calls.map(([again]) => again)).toEqual([false, false]);
+  });
+});
+
+describe('the repositories whose memories can be opened', () => {
+  const at = (day: number): string => '2026-12-0' + String(day) + 'T10:00:00Z';
+  const commit = (name: string, days: number[]): void => {
+    const run = (args: string[], date = ''): void => void execFileSync('git', ['-C', join(root, name), '-c', 'user.name=ada', '-c', 'user.email=ada@example.com', ...args],
+      { env: { PATH: process.env.PATH!, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null', GIT_COMMITTER_DATE: date }, stdio: 'ignore' });
+    mkdirSync(join(root, name), { recursive: true });
+    run(['init', '-b', 'main']);
+    // The last one on a branch that is not checked out.
+    days.forEach((day, i) => {
+      if (i > 0) run(['checkout', '-b', 'b' + String(day)]);
+      run(['commit', '--allow-empty', '-m', 'x'], at(day));
+    });
+    if (days.length > 1) run(['checkout', 'main']);
+  };
+  beforeAll(() => {
+    commit('tide', [1, 3]);
+    commit('reef', [9]);
+    commit('dune', []);
+    commit('quay', [5]);
+    mkdirSync(join(root, 'cove'));
+    connect('tide', 55);
+  });
+  afterAll(() => rmSync(join(gh, 'ada', 'tide'), { recursive: true }));
+
+  const here = (name: string, day: number | null, online = false): object => ({ repo: 'ada/' + name, here: true, online, at: day === null ? null : Date.parse(at(day)) });
+  const away = (name: string): object => ({ repo: 'ada/' + name, here: false, online: true, at: null });
+  const rest = [here('cove', null), here('dune', null)];
+  const none = { code: 1, err: "the entire-brain plugin is not installed; run 'entire plugin install brain' and retry" };
+  it.each<[string, NodeJS.ProcessEnv, Reply | null, object]>([
+    ['here the newest commit first, then those only online by name', {}, null,
+      { brain: true, noEgress: false, failed: [], rows: [here('reef', 9), here('tide', 3, true), ...rest, away('harbor'), away('kite')] }],
+    ['nothing online with ENTIRE_BRAIN_NO_EGRESS', { ENTIRE_BRAIN_NO_EGRESS: '1' }, null, { brain: true, noEgress: true, failed: [], rows: [here('reef', 9), here('tide', 3), ...rest] }],
+    ['none without Brain', {}, none, { brain: false, noEgress: false, failed: [], rows: [] }],
+    ['those here, and why Brain cannot say where it is', {}, { code: 1, err: 'broken' },
+      { brain: true, noEgress: false, failed: [{ repo: '', where: 'here', text: 'broken' }], rows: [here('reef', 9), here('tide', 3), ...rest] }],
+  ])('are %s', async (_, vars, path, expected) => {
+    set(['Tide', 'dune', 'reef', 'cove', 'tide'], {}, vars);
+    s.entire.answer({ 'brain path': path ?? { out: join(gh, 'ada', 'harbor') } });
+    expect((await s.settled(() => s.page.repositories())).value).toEqual({ ...expected, kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
+    expect(s.entire.asked().filter((a) => a !== 'brain path')).toEqual([]);
+  });
+
+  it('are dated by the newest commit of all their checkouts, and offer the kinds that were seen too', async () => {
+    set(['tide']);
+    vi.mocked(s.page.repos).mockResolvedValue([{ ...checkout('quay'), name: 'ada/tide' }, checkout('tide')]);
+    s.entire.answer({ [recall('tide')]: facts(local(1, { kind: 'rejected' })) });
+    await ask();
+    const { value } = await s.settled(() => s.page.repositories());
+    expect([value!.rows[0], value!.kinds]).toEqual([here('tide', 5, true), ['convention', 'decision', 'gotcha', 'invariant', 'preference', 'rejected']]);
   });
 });
 

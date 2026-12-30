@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- The **Entire** page opens at once and asks for the rest only when you open it. **Reviews** looks one by one only at those in progress; the quiet ones and the dependency updates are looked at when you open their group, and the line on top says what was not looked at. **Memories** starts with the list of your repositories, the one you worked in last on top, and loads the memories of one when you open it. **Agents** shows your commits first, and asks Brain and Entire only about repositories with commits of the last 7 days.
+
 ### Fixed
 
 - In the dashboard a press counts when what you press changes at that moment, on every page and with the mouse, a finger or the space bar. Before, nothing happened, for example on **Health** when a session went from idle to working. News now waits until you let go, five seconds at most.

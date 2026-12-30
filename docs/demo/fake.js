@@ -1471,8 +1471,8 @@ function phoneWrite(b) {
   return phone;
 }
 
-/* The reviews of the Entire page: invented. `?demo=` picks a state to look at: many, quiet, except, unlooked, held, signed-out,
-   slow, unknown, missing or failed. */
+/* The reviews of the Entire page: invented. `?demo=` picks a state to look at: many, quiet, except, unlooked, looking, held,
+   signed-out, slow, unknown, missing or failed. */
 const DEMO = new URL('http://demo.invalid/' + (window.location?.search ?? '')).searchParams.get('demo');
 // In minutes, as ago() counts.
 const IN_HOUR = 60;
@@ -1518,7 +1518,15 @@ function asked(q, value) {
 }
 // Merged ones leave the list, and an approved one no longer waits.
 const openRows = () => reviewRows().filter((r) => !decided[r.number]?.merged).map((r) => (decided[r.number]?.approved ? { ...r, approval: false } : r));
-const demoReviews = (q) => ({ ...asked(q, { rows: openRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] }), noEgress: DEMO === 'noegress' });
+// Those in progress are looked at one by one, and the other groups once somebody opened them; `looking` never ends with that.
+const lookedAt = new Set(['progress']);
+function demoReviews(q) {
+  const groups = (q.get('groups') ?? '').split(',');
+  if (DEMO !== 'looking') groups.forEach((g) => lookedAt.add(g));
+  const rows = openRows().map((r) => (lookedAt.has(r.group) ? r : { ...r, approval: null }));
+  const answer = asked(q, { rows, failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] });
+  return { ...answer, asking: answer.asking || rows.some((r) => groups.includes(r.group) && !lookedAt.has(r.group)) };
+}
 const gate = (key, state, says, more) => ({ key, state, blocking: true, says, ...more });
 // What the account may do with each, in Entire's word; every other review offers nothing.
 const MAY = { 83: ['approve', 'request'], 84: ['merge', 'request'], 61: ['merge'], 40: ['ready'], 52: ['approve'], 71: ['approve'], 90: ['approve'] };
@@ -1591,7 +1599,8 @@ function demoReview(q) {
   return decided[row?.number]?.at ? { ...answer, at: decided[row.number].at } : answer;
 }
 
-/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, unset, long or none. */
+/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, unset, long, none,
+   opening or filling. */
 const factId = (n) => 'fact:' + String(n).padStart(24, '0');
 // A commit of the review 109, so a memory leads to it and the session page names its review.
 commits.push({ repo: 'ada/harbor', sha: sha('7ad3c9e1b4'), title: 'Keep tide times in UTC', at: ago(50), branch: 'feat/tides', files: ['src/tides.ts'],
@@ -1619,19 +1628,30 @@ brainDemo.memories ??= [
 const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
   { ...brainDemo.memories[1], id: factId(91), text: 'w'.repeat(300) }, ...brainDemo.memories] : brainDemo.memories);
 const bare = ({ stuck: _stuck, ...m }) => m;
+// [repository, minutes since its newest commit here]; without a time it is only online. Entire is not asked for this list.
+const PROJECTS = [['harbor', 9], ['shop-api', 50], ['web-app', 2 * IN_DAY], ['docs-site', 5 * IN_DAY], ['sandbox', 40 * IN_DAY], ['juno', null], ['old-pier', null]];
+function demoRepositories(q) {
+  if (DEMO === 'held') return asked(q, null);
+  const noEgress = DEMO === 'noegress';
+  const rows = PROJECTS.filter(([, minutes]) => DEMO !== 'nobrain' && (minutes !== null || !noEgress)).map(([repo, minutes]) =>
+    ({ repo: 'ada/' + repo, here: minutes !== null, online: !noEgress && repo !== 'sandbox', at: minutes === null ? null : ago(minutes) }));
+  return { value: { rows, brain: DEMO !== 'nobrain', noEgress, failed: [],
+    kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] }, at: q.get('again') ? Date.now() : ago(1), asking: false };
+}
 function demoMemories(q) {
   const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const newest = !words.length;
+  if (DEMO === 'opening' && newest) return { value: null, at: null, asking: true };
   const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => (newest || words.some((w) => w === 'a' || m.text.toLowerCase().includes(w)))
     && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active' || m.stillHere));
-  // As murmur does it: without words the 3 newest of each repository, or the 50 of the one that is chosen.
+  // As murmur does it: without words the newest of the repository that is asked for.
   if (newest) rows.sort((a, b) => b.at - a.at);
-  const names = [...new Set(rows.map((m) => m.repo))];
-  const given = !newest || q.get('repo') ? rows : names.flatMap((repo) => rows.filter((m) => m.repo === repo).slice(0, 3));
-  const counts = newest ? Object.fromEntries(names.map((repo) => [repo, rows.filter((m) => m.repo === repo && m.here).length])) : {};
-  const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
-  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q') ?? '', rows: given.map(bare), counts, failed, brain: DEMO !== 'nobrain',
-    asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: DEMO === 'noegress', kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
+  const here = rows.filter((m) => m.here).length;
+  const counts = newest && here ? { [q.get('repo')]: here } : {};
+  const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].filter((repo) => !newest || repo === q.get('repo'))
+    .map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
+  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q') ?? '', rows: rows.map(bare), counts, failed, brain: DEMO !== 'nobrain',
+    asked: newest ? { here: 1, online: 1 } : { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: DEMO === 'noegress', kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
   return DEMO === 'asking' ? { ...answer, asking: true } : answer;
 }
 function demoMemory(q) {
@@ -1676,14 +1696,19 @@ const demoRepos = () => [['harbor', 40, 31, 0, 12, null, 8, ['checkpoints']], ['
   ...(DEMO === 'unset' ? [['sandbox', 6, 0, null, 1, null, 90, ['setup']]] : [])]
   .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting,
     upload: waiting === null ? null : repo === 'docs-site' ? 'off' : 'automatic',
-    memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks }));
+    memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks, asking: false }))
+  // `filling`: git has answered, Brain and Entire only for the first.
+  .map((r, i) => (DEMO === 'filling' && i ? { ...r, waiting: null, upload: null, memories: null, asked: null, marks: r.marks.filter((m) => m === 'checkpoints'), asking: true } : r));
 const demoSessions = () => Array.from({ length: 25 }, (_, i) => ({ id: 'demo-session-' + i,
   handle: ['web-builder', 'api-builder', 'reviewer'][i] ?? null,
   name: ['Tides on the harbor page', 'Retry limit', 'Review before the merge', 'Sort the guides', 'A quieter dark theme'][i % 5],
   agent: i % 3 ? 'Claude Code' : 'Codex', at: ago((i + 1) * 5 * IN_HOUR),
   repos: i === 1 ? Array.from({ length: 10 }, (_, n) => 'ada/service-' + (n + 1)) : [['ada/harbor', 'ada/shop-api', 'ada/web-app'][i % 3]] }));
-const demoAgents = (q) => asked(q, { repos: DEMO === 'none' ? [] : demoRepos(), sessions: DEMO === 'nosessions' ? null : demoSessions(), brain: DEMO !== 'nobrain',
-  failed: DEMO === 'nosessions' ? [{ repo: '', text: 'Forbidden' }] : [] });
+function demoAgents(q) {
+  const answer = asked(q, { repos: DEMO === 'none' ? [] : demoRepos(), sessions: DEMO === 'nosessions' || DEMO === 'filling' ? null : demoSessions(),
+    brain: DEMO !== 'nobrain', failed: DEMO === 'nosessions' ? [{ repo: '', text: 'Forbidden' }] : [] });
+  return DEMO === 'filling' ? { ...answer, asking: true } : answer;
+}
 
 /* ---------- the routes ---------- */
 
@@ -1719,6 +1744,7 @@ const ROUTES = {
   'GET /api/entire': entireView,
   'GET /api/entire/reviews': demoReviews,
   'GET /api/entire/review': demoReview,
+  'GET /api/entire/repositories': demoRepositories,
   'GET /api/entire/memories': demoMemories,
   'GET /api/entire/memory': demoMemory,
   'GET /api/entire/agents': demoAgents,

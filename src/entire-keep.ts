@@ -4,14 +4,12 @@
 import { FACT, OWNER_REPO, ask, failed, fieldsOf, tell } from './entire-api.js';
 import type { Answer, Failed } from './entire-api.js';
 import { WRITE_MS } from './entire-act.js';
-import { localMemory, onlineMemory } from './entire-memories.js';
+import { KINDS, localMemory, onlineMemory } from './entire-memories.js';
 import type { Memory, Where } from './entire-memories.js';
 import type { EntirePage } from './entire-view.js';
 import type { Repo } from './work.js';
 
 const TEXT_BYTES = 16 * 1024;
-// What `remember` takes; any other it works out from the text.
-const KINDS = ['decision', 'invariant', 'gotcha', 'preference', 'convention'];
 const METHOD = { keep: 'POST', replace: 'PATCH', retract: 'DELETE' } as const;
 
 export interface MemoryDecision {

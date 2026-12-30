@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-win-approve', 'entire-win-request', 'entire-win-merge', 'entire-win-ready', 'entire-win-withdraw', 'entire-answer', 'entire-approved', 'entire-mem-found', 'entire-mem-open', 'entire-mem-replace', 'entire-mem-half', 'entire-agents', 'entire-nothing', 'entire-quiet', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'entire-search', 'entire-review', 'entire-asks', 'entire-except', 'entire-win-approve', 'entire-win-request', 'entire-win-merge', 'entire-win-ready', 'entire-win-withdraw', 'entire-answer', 'entire-approved', 'entire-mem-found', 'entire-mem-open', 'entire-mem-replace', 'entire-mem-half', 'entire-agents', 'entire-nothing', 'entire-quiet', 'entire-looking', 'entire-agents-filling', 'entire-mem-start', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -842,14 +842,17 @@ const NONE_PICKED = `(() => {
   const shown = !!document.querySelector('.en-review .empty')?.checkVisibility();
   if (shown !== (innerWidth >= 1280)) throw new Error('No review selected is ' + (shown ? 'there' : 'missing') + ' at ' + innerWidth);
 })()`;
-// Before the first search: the newest ones by repository, where a search would send its words, and a hint that is not cut.
-const FIRST_SEARCH = (want) => `(() => {
+// Before the first search: the repositories, each closed, where a search would send its words, and a hint that is not cut.
+const FIRST_SEARCH = (want, online) => `(() => {
   const said = document.querySelector('.en-mems .en-egress').textContent;
   if (!said.startsWith('${want}')) throw new Error('it says: ' + said);
-  const times = [...document.querySelectorAll('.en-mems .en-group')].map((group) => [...group.querySelectorAll('.en-mem time')].map((n) => Date.parse(n.dateTime)));
-  if (times.length !== 4 || times.some((own, i) => own.length > 3 || own.some((t, k) => t > own[k - 1]) || own[0] > times[i - 1]?.[0])) {
-    throw new Error('not the newest of each repository first: ' + JSON.stringify(times));
+  const rows = [...document.querySelectorAll('.en-mems .en-one')];
+  const times = rows.map((n) => Date.parse(n.querySelector('time')?.dateTime));
+  if (rows.length !== 5 + ${online} || times.slice(0, 5).some((t, i) => !t || t > times[i - 1]) || times.slice(5).some((t) => t)) {
+    throw new Error('not the one worked in last first: ' + JSON.stringify(times));
   }
+  if (document.querySelector('.en-mem, .en-mems [aria-expanded="true"]')) throw new Error('one is open');
+  if (!!document.querySelector('.en-only') !== ${online} > 0) throw new Error('Only online is wrong');
   const box = document.querySelector('.en-mems input[type=search]');
   const css = getComputedStyle(box);
   const pen = document.createElement('canvas').getContext('2d');
@@ -859,7 +862,22 @@ const FIRST_SEARCH = (want) => `(() => {
   if (needs > has * 0.85) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
 })()`;
 const MEM = (n) => `.en-mem[data-id$="${String(n).padStart(6, '0')}"]`;
-// The way from a repository's heading to more of it.
+// Opens a repository of the list, and waits for what is in it.
+const OPEN_REPO = (name, shows = '.en-mem') => [`press:[data-k="open:ada/${name}"]`, `.en-one[aria-label="ada/${name}"] ${shows}`];
+// Which stand open, and how many memories in each.
+const OPEN_REPOS = (want) => `run:(async () => {
+  const open = () => [...document.querySelectorAll('.en-one:has([aria-expanded="true"])')].map((n) => n.ariaLabel + ' ' + n.querySelectorAll('.en-mem').length).join();
+  for (let i = 0; i < 200 && open() !== '${want}'; i++) await new Promise((next) => setTimeout(next, 25));
+  if (open() !== '${want}') throw new Error('open are: ' + open());
+  const wide = [...document.querySelectorAll('main, .en-list')].find((n) => n.scrollWidth > n.clientWidth);
+  if (wide) throw new Error(wide.className + ' can be pushed sideways at ' + innerWidth);
+})()`;
+// The list asks for no memory and no review.
+const LIST_ALONE = `run:(() => {
+  const entire = window.__asked.filter((u) => u.includes('api/entire/')).map((u) => u.split('/').pop());
+  if (entire.join() !== 'repositories') throw new Error('this page asks ' + entire.join(', '));
+})()`;
+// The way from an opened repository to more of it.
 const MORE_OF = `go:Promise.resolve(document.querySelector('[data-k="more:ada/harbor"]').getAttribute('href').replace(/^\\//, ''))`;
 const ONE_REPO = `run:(async () => {
   for (let i = 0; i < 200 && !document.querySelector('.en-mem'); i++) await new Promise((next) => setTimeout(next, 25));
@@ -922,10 +940,16 @@ const BACK = `(async () => {
   for (let i = 0; i < 200 && document.querySelector('.en-open'); i++) await new Promise((done) => setTimeout(done, 25));
   if (document.querySelector('.en-open') || !document.querySelector('.en-list').checkVisibility()) throw new Error('Back does not give the list again');
 })()`;
-const UNLOOKED = `(() => {
-  const said = document.querySelector('.en-top').textContent;
-  if (said !== '3 could not be looked at.') throw new Error('it says: ' + said);
+// What stands above the reviews, or in the heading of a group; and at every width nothing can be pushed sideways.
+const SAYS_ABOVE = (want, where = '.en-top') => `run:(async () => {
+  const said = () => document.querySelector('${where}').textContent;
+  for (let i = 0; i < 200 && !said().includes('${want}'); i++) await new Promise((next) => setTimeout(next, 25));
+  if (!said().includes('${want}')) throw new Error('it says: ' + said());
+  const wide = [...document.querySelectorAll('main, .en-list, .en-agents')].find((n) => n.scrollWidth > n.clientWidth);
+  if (wide) throw new Error(wide.className + ' can be pushed sideways at ' + innerWidth);
 })()`;
+const OPEN_GROUP = (id) => [`press:[data-k="g:${id}"]`, `[data-k="g:${id}"][aria-expanded="true"]`];
+const NOT_LOOKED = (n) => SAYS_ABOVE('Not looked at yet: ' + n + ' in the closed groups. Open a group to look.');
 const MERGED = `(async () => {
   for (let i = 0; i < 200 && !document.querySelector('.en-review .en-stop'); i++) await new Promise((done) => setTimeout(done, 25));
   const review = document.querySelector('.en-review');
@@ -1090,12 +1114,24 @@ const MEMORY_STATES = [
     '#confirm-layer.open .en-old', act(AGREE), SAID(1, 'Retracted'), decides('approve', 'Approved.'), SAID(1, 'Retracted'),
     'go:Promise.resolve("entire/memories")', '.en-mems input', 'go:Promise.resolve("entire/review/ada/harbor/83")',
     '.en-review [data-k="do:withdraw"]', 'press:.en-review .en-mem-text', '.en-review .en-mem .badge']],
-  ['entire-mem-commit', ALL, '.en-mem', [...openMem(1), `press:${MEM(1)} .en-links button`, '.layer.open .en-kept a']],
+  // The window reads the reviews this tab has loaded, and asks for none.
+  ['entire-mem-commit', 'entire', '.en-row', [`go:Promise.resolve('${ALL}')`, '.en-mem', ...openMem(1), `press:${MEM(1)} .en-links button`, '.layer.open .en-kept a']],
   ['entire-mem-session', 'entire', '.en-row', ['init:' + NOTED, 'go:Promise.resolve("session/web-builder")', '.en-kept a', 'run:new Promise((done) => setTimeout(done, 600))', UNASKED], '.en-kept'],
-  ['entire-mem-start', 'entire/memories', '.en-mem', []],
-  ['entire-mem-more-of', 'entire/memories', '.en-mem', [MORE_OF, ONE_REPO]],
-  ['entire-mem-later', 'entire/memories?demo=asking', '.en-mem', [...openMem(3), STAYS_PUT(3)]],
-  ['entire-mem-empty', 'entire/memories?demo=none', '.en-mems .en-body p', []],
+  ['entire-mem-start', 'entire/memories', '.en-one', ['init:' + NOTED, 'go:Promise.resolve("entire/memories")', '.en-one', LIST_ALONE]],
+  ['entire-mem-opening', 'entire/memories?demo=opening', '.en-one', [...OPEN_REPO('harbor', '.sk-row'), OPEN_REPOS('ada/harbor 0')]],
+  ['entire-mem-opening-small', 'entire/memories?demo=opening', '.en-one', ['size:320', ...OPEN_REPO('harbor', '.sk-row'), OPEN_REPOS('ada/harbor 0')]],
+  ['entire-mem-opened', 'entire/memories', '.en-one', [...OPEN_REPO('harbor'), ...OPEN_REPO('docs-site'), OPEN_REPOS('ada/harbor 3,ada/docs-site 2'),
+    'press:[data-k="open:ada/harbor"]', OPEN_REPOS('ada/docs-site 2'), ...OPEN_REPO('harbor')]],
+  ['entire-mem-opened-small', 'entire/memories', '.en-one', ['size:320', ...OPEN_REPO('harbor'), OPEN_REPOS('ada/harbor 3')]],
+  ['entire-mem-not-opened', 'entire/memories?demo=failed', '.en-one', [...OPEN_REPO('harbor'), ...OPEN_REPO('web-app', '.en-wrong'), 'press:.en-wrong summary', '.en-wrong[open] p',
+    OPEN_REPOS('ada/harbor 3,ada/web-app 2')]],
+  ['entire-mem-not-opened-small', 'entire/memories?demo=failed', '.en-one', ['size:320', ...OPEN_REPO('web-app', '.en-wrong'), 'press:.en-wrong summary', '.en-wrong[open] p',
+    OPEN_REPOS('ada/web-app 2')]],
+  // Back and a reload find open what was open.
+  ['entire-mem-more-of', 'entire/memories', '.en-one', [...OPEN_REPO('harbor'), MORE_OF, ONE_REPO, 'run:history.back()', OPEN_REPOS('ada/harbor 3'),
+    'reload:', OPEN_REPOS('ada/harbor 3')]],
+  ['entire-mem-later', 'entire/memories?demo=asking', '.en-one', [...OPEN_REPO('harbor'), ...openMem(3), STAYS_PUT(3)]],
+  ['entire-mem-empty', 'entire/memories?demo=none', '.en-one', OPEN_REPO('harbor', '.en-note')],
   ['entire-mem-found', ALL, '.en-mem', []],
   ['entire-mem-open', ALL, '.en-mem', openMem(1)],
   ['entire-mem-chain', ALL, '.en-mem', openMem(4)],
@@ -1116,8 +1152,8 @@ const MEMORY_STATES = [
   ['entire-mem-noegress', 'entire/memories?q=a&demo=noegress', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
   ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
     `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
-  ['entire-mem-first', 'entire/memories', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories, on this computer and online. A search sends')]],
-  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-mem', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories. Asked on this computer only')]],
+  ['entire-mem-first', 'entire/memories', '.en-one', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories, on this computer and online. A search sends', 2)]],
+  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-one', ['size:320', 'run:' + FIRST_SEARCH('Search the memories of your repositories. Asked on this computer only', 0)]],
   ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
   ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
   ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
@@ -1125,6 +1161,8 @@ const MEMORY_STATES = [
   ['entire-mem-none', 'entire/memories?q=zzz', '.en-found', []],
   ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'run:' + KEPT_HERE, 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
   ['entire-agents-unset', 'entire/agents?demo=unset', '.en-agents .tbl', ['run:' + NOT_SET_UP]],
+  ['entire-agents-filling', 'entire/agents?demo=filling', '.en-agents .tbl', [SAYS_ABOVE('Still asking about 3 of 4 repositories.', '.en-agents')]],
+  ['entire-agents-filling-small', 'entire/agents?demo=filling', '.en-agents .tbl', ['size:320', SAYS_ABOVE('asking', '.en-agents .tbl')]],
   ['entire-agents-none', 'entire/agents?demo=none', '.en-agents .en-h', []],
   ['entire-agents-held', 'entire/agents?demo=held', '.en-agents .sk-row', []],
   ['entire-agents-nosessions', 'entire/agents?demo=nosessions', '.en-agents .tbl', []],
@@ -1316,14 +1354,22 @@ const STATES = [
   // The demo picks its state from `?demo=`.
   ['entire-asks', 'entire/review/ada/shop-api/86', '.en-row', ['.en-ask a']],
   ['entire-merged', 'entire/review/ada/harbor/33', '.en-row', ['run:' + MERGED]],
-  ['entire-except', 'entire?demo=except', '.en-row', ['run:' + EXCEPT, 'press:.en-except button', '[data-k="g:updates"][aria-expanded="true"]']],
+  // Nothing is known of a shut group, and shut again it is still known what it holds.
+  ['entire-except', 'entire?demo=except', '.en-row', [...OPEN_GROUP('quiet'), ...OPEN_GROUP('updates'), 'press:[data-k="g:updates"]',
+    '[data-k="g:updates"][aria-expanded="false"]', '.en-except', 'run:' + EXCEPT, 'press:.en-except button', '[data-k="g:updates"][aria-expanded="true"]']],
+  ['entire-shut', 'entire', '.en-row', [NOT_LOOKED(5)]],
+  ['entire-shut-small', 'entire?demo=quiet', '.en-row', ['size:320', SAYS_ABOVE('Nothing in progress needs you'), NOT_LOOKED(5)]],
+  ['entire-looking', 'entire?demo=looking', '.en-row', [...OPEN_GROUP('quiet'), SAYS_ABOVE('Still looking at 3 of 7.'), SAYS_ABOVE('still looking', '[data-k="g:quiet"]')]],
+  ['entire-looking-small', 'entire?demo=looking', '.en-row', ['size:320', ...OPEN_GROUP('quiet'), SAYS_ABOVE('still looking', '[data-k="g:quiet"]')]],
+  ['entire-opened', 'entire', '.en-row', [...OPEN_GROUP('quiet'), NOT_LOOKED(2)]],
+  ['entire-opened-small', 'entire', '.en-row', ['size:320', ...OPEN_GROUP('quiet'), NOT_LOOKED(2)]],
   ['entire-none-picked', 'entire', '.en-row', ['run:' + NONE_PICKED]],
   ['entire-search', 'entire', '.en-row', ['run:' + SEARCH, '[data-k="g:quiet"][aria-expanded="true"]']],
   ['entire-review', 'entire/review/ada/harbor/83', '.en-review .en-stop', []],
   ['entire-back', 'entire', '.en-row', ['press:.en-main', '.en-review .en-stop', 'run:history.back()', 'run:' + BACK]],
   ['entire-nothing', 'entire/review/ada/web-app/84', '.en-review .en-stop', []],
-  ['entire-quiet', 'entire?demo=quiet', '.en-row', ['.en-top h2']],
-  ['entire-unlooked', 'entire?demo=unlooked', '.en-row', ['run:' + UNLOOKED]],
+  ['entire-quiet', 'entire?demo=quiet', '.en-row', [...OPEN_GROUP('quiet'), ...OPEN_GROUP('updates'), SAYS_ABOVE('Nothing needs you')]],
+  ['entire-unlooked', 'entire?demo=unlooked', '.en-row', [SAYS_ABOVE('2 could not be looked at.'), ...OPEN_GROUP('updates'), SAYS_ABOVE('3 could not be looked at.')]],
   ['entire-signed-out', 'entire?demo=signed-out', '.en-row', ['.en-trouble']],
   ['entire-missing', 'entire?demo=missing', '.en-trouble', []],
   ['entire-held', 'entire?demo=held', '.en-list .sk-row', ['run:' + HELD]],
@@ -2017,6 +2063,7 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
     for (const step of steps) {
       if (step.startsWith('go:')) await load(await run(step.slice(3)), 'main');
       else if (step.startsWith('run:')) await run(step.slice(4));
+      else if (step === 'reload:') await load(null, 'main');
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
       else if (step.startsWith('hold:')) await hold(step.slice(5));

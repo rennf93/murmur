@@ -1,11 +1,10 @@
-/* The memories of the Entire page: the search, and the row that a review draws too. A row opens in place. */
+/* The memories of the Entire page: the repositories, the search, and the row that a review draws too. A row or a repository opens in place. */
 import { api } from './api.js';
 import { openCommit } from './commits.js';
 import { el, h, icon, skRow } from './dom.js';
 import { banner, askedSays, headOf, outLink, tabLinks } from './entire-head.js';
-import { keptReviews } from './entire-line.js';
-import { buttonsOf, byRepo, decision, doneSays, egressSays, failedSays, keyOfMemory, labelOf, lookedSays, newText, noneSays, older, placeSays, queryOf, settled,
-  shortRepo, startSays, titleSays, unsureSays, windowOf } from './entire-memories.js';
+import { askedOf, buttonsOf, byRepo, decision, doneSays, egressSays, failedSays, keyOfMemory, labelOf, lookedSays, namesOf, newText, noneSays, older, placeSays,
+  queryOf, repositoriesSays, settled, shortRepo, startSays, titleSays, unsureSays, windowOf } from './entire-memories.js';
 import { ENTIRE, troubleSays } from './entire-reviews.js';
 import { fmtN, nameOf, timeEl } from './format.js';
 import { asked as inAddress, askFor, entire, review, session, withAsked } from './links.js';
@@ -222,18 +221,17 @@ function panel(host, head, form) {
   return { egress, body };
 }
 
-/** So many of a repository murmur gives without a search; a repository with fewer has no more. */
+/** So many of an opened repository are shown; the others are behind `Show more`. */
 const EACH = 3;
 
-/** The field and the filters. `query` and `rows` give what stands now. */
-function filters({ query, rows, narrow, submit }) {
+/** The field and the filters. `query`, `found` (kinds) and `names` (repositories) give what stands now. */
+function filters({ query, found, names, narrow, submit }) {
   const box = h('input', { type: 'search', 'aria-label': 'Search memories', placeholder: 'Search, then Enter', autocomplete: 'off',
     maxlength: '300' });
   box.value = query().q;
   const sorted = (values) => [...new Set(values.filter(Boolean))].sort();
-  const known = () => [...(rows()?.rows ?? []).map((m) => m.repo), ...(keptReviews()?.rows ?? []).map((r) => r.owner + '/' + r.repo), query().repo];
-  const repos = menu(narrow, () => query().repo, 'Repository', 'repo', () => sorted(known()), 'All repositories');
-  const kinds = menu(narrow, () => query().kind, 'Kind', 'kind', () => sorted([...(rows()?.kinds ?? []), query().kind]), 'Any kind');
+  const repos = menu(narrow, () => query().repo, 'Repository', 'repo', () => sorted([...names(), query().repo]), 'All repositories');
+  const kinds = menu(narrow, () => query().kind, 'Kind', 'kind', () => sorted([...found(), query().kind]), 'Any kind');
   const all = h('input', { type: 'checkbox', class: 'cb', tip: 'Also show what is out of use' });
   all.checked = !!query().all;
   all.addEventListener('change', () => narrow({ all: all.checked ? '1' : '' }));
@@ -246,108 +244,209 @@ function filters({ query, rows, narrow, submit }) {
   return { form, box, repos, kinds, all };
 }
 
-/** One repository: its name, and without a search how many it has here and the way to more. `twin`: another one has the same name. */
-function section(query, rows, counts, twin) {
-  const { repo } = rows[0];
-  const here = counts[repo.toLowerCase()];
-  const more = !query.q && rows.length >= EACH;
-  return h('section', { class: 'en-group', 'aria-label': repo },
-    h('div', { class: 'en-repo' }, h('h3', { tip: repo, text: twin ? repo : shortRepo(repo) }),
-      here ? h('span', { class: 'muted num', tip: 'Memories on this computer', text: fmtN(here) }) : null, h('span', { class: 'spacer' }),
-      more ? h('a', { class: 'lk', href: withAsked(entire('memories'), { ...query, repo }), 'data-k': 'more:' + repo, tip: 'The 50 newest of this repository',
-        'aria-label': 'Show more of ' + shortRepo(repo) }, 'Show more') : null),
-    rows.map((m) => memoryRow(m, true, keyOfMemory(m), false)));
+const skeletons = () => h('div', null, skRow(), skRow(), skRow());
+const noBrain = () => h('p', { class: 'en-note note-l' }, 'Brain is not on this computer. Entire\'s own page says how to add it. ',
+  outLink(ENTIRE, 'Open entire.com', 'Opens entire.com in a new tab'));
+function wrongOf(failed, key) {
+  const wrong = failedSays(failed);
+  return wrong ? h('details', { class: 'en-note note-l en-wrong' }, h('summary', { 'data-k': key, text: wrong.summary }),
+    wrong.lines.map((text) => h('p', { text }))) : null;
 }
+const none = (query, value) => (noneSays(query, value) ? h('p', { class: 'en-note muted', text: noneSays(query, value) }) : null);
+const rowsOf = (rows) => rows.map((m) => memoryRow(m, true, keyOfMemory(m), false));
+/** `rows`, and those of `reading` that are no longer among them. */
+const keeping = (rows, reading) => [...rows, ...reading.filter((m) => !rows.some((r) => keyOfMemory(r) === keyOfMemory(m)))];
 
-/** Under the field: what was found, or why nothing is there. */
+/** Under the field with words or a chosen repository: what was found, or why nothing is there. */
 function results(query, got, failed, search, reading) {
-  if (failed && !got) return failure(failed, () => search());
+  if (failed && !got) return failure(failed, search);
   const value = got?.value;
   const trouble = got && !got.asking ? banner(got) : null;
-  if (!value) return [trouble, !got || got.asking ? h('div', null, skRow(), skRow(), skRow()) : null];
-  const wrong = failedSays(value.failed);
-  const rows = [...value.rows, ...reading.filter((m) => !value.rows.some((r) => keyOfMemory(r) === keyOfMemory(m)))];
+  if (!value) return [trouble, !got || got.asking ? skeletons() : null];
+  const rows = keeping(value.rows, reading);
   const groups = byRepo(rows);
-  const names = groups.map(([m]) => shortRepo(m.repo));
+  const names = namesOf(groups.map(([m]) => m.repo));
   return [trouble,
     h('div', { class: 'en-found' }, h('h2', { class: 'en-h' }, titleSays(query) + ' ',
-      query.q || query.repo ? h('span', { class: 'muted num', tip: 'Memories in this list', text: String(rows.length) }) : null),
+      h('span', { class: 'muted num', tip: 'Memories in this list', text: String(rows.length) })),
       h('span', { class: 'spacer' }),
       h('span', { class: 'muted num', role: 'status', tip: 'Repositories asked', text: lookedSays(value, got.asking) })),
-    value.brain ? null : h('p', { class: 'en-note note-l' }, 'Brain is not on this computer. Entire\'s own page says how to add it. ',
-      outLink(ENTIRE, 'Open entire.com', 'Opens entire.com in a new tab')),
-    wrong ? h('details', { class: 'en-note note-l en-wrong' }, h('summary', { 'data-k': 'wrong', text: wrong.summary }),
-      wrong.lines.map((text) => h('p', { text }))) : null,
-    query.repo ? rows.map((m) => memoryRow(m, true, keyOfMemory(m), false))
-      : groups.map((own, i) => section(query, own, value.counts, names.indexOf(names[i]) !== names.lastIndexOf(names[i]))),
-    rows.length || got.asking || !noneSays(query, value) ? null : h('p', { class: 'en-note muted', text: noneSays(query, value) })];
+    value.brain ? null : noBrain(),
+    wrongOf(value.failed, 'wrong'),
+    query.repo ? rowsOf(rows) : groups.map((own, i) => h('section', { class: 'en-group', 'aria-label': own[0].repo },
+      h('div', { class: 'en-repo' }, h('h3', { tip: own[0].repo, text: names[i] })), rowsOf(own))),
+    rows.length || got.asking ? null : none(query, value)];
 }
 
-/** Later answers can go in above an opened row, or take its place among the newest: it stays, and where it is read. */
-function drawAround(host, body, sig, make) {
+/** Inside an opened repository: its 3 newest, or why there are none. */
+function inside(repo, query, held, retry, reading) {
+  const got = held?.got;
+  if (held?.failed && !got) return failure(held.failed, retry);
+  const value = got?.value;
+  const trouble = got && !got.asking ? banner(got) : null;
+  if (!value) return [trouble, !got || got.asking ? skeletons() : null];
+  const rows = keeping(value.rows.slice(0, EACH), reading.filter((m) => m.repo.toLowerCase() === repo.toLowerCase()));
+  return [trouble,
+    value.brain ? null : noBrain(),
+    wrongOf(value.failed, 'wrong:' + repo),
+    rowsOf(rows),
+    value.rows.length > EACH ? h('p', { class: 'en-note' }, h('a', { class: 'lk en-more', href: withAsked(entire('memories'), { ...query, repo }),
+      'data-k': 'more:' + repo, tip: 'The 50 newest of this repository', 'aria-label': 'Show more of ' + shortRepo(repo) }, 'Show more')) : null,
+    rows.length ? null : got.asking ? h('p', { class: 'en-note muted', text: 'Still asking.' }) : none(query, value)];
+}
+
+/** One repository of the list: its heading is the button that opens it. */
+function repoSection({ repo, at }, name, { open, held, toggle, body }) {
+  const isOpen = open.has(repo);
+  const count = held?.got?.value?.counts[repo.toLowerCase()];
+  const time = at ? timeEl(at) : null;
+  if (time) time.dataset.tip = 'Last commit here: ' + time.dataset.tip;
+  return h('section', { class: 'en-group en-one', 'aria-label': repo },
+    h('h3', { class: 'en-h' }, h('button', { type: 'button', 'aria-expanded': String(isOpen), 'data-k': 'open:' + repo,
+      tip: isOpen ? 'Hide its memories' : 'Show its memories', onclick: () => toggle(repo) },
+      h('span', { class: 'en-name', text: name }), count ? h('span', { class: 'muted num', tip: 'Memories on this computer', text: fmtN(count) }) : null,
+      h('span', { class: 'spacer' }), time, icon('down', 's'))),
+    isOpen ? body(repo) : null);
+}
+
+/** Under the field without words or a chosen repository: every repository, each closed until it is opened. */
+function repositoryList(query, listed, retry, ui) {
+  const { got, failed } = listed;
+  if (failed && !got) return failure(failed, retry);
+  const value = got?.value;
+  const trouble = got && !got.asking ? banner(got) : null;
+  if (!value) return [trouble, !got || got.asking ? skeletons() : null];
+  const names = namesOf(value.rows.map((r) => r.repo));
+  const online = value.rows.findIndex((r) => !r.here);
+  const sections = value.rows.map((r, i) => [i === online ? h('h2', { class: 'en-h en-only muted', text: 'Only online' }) : null,
+    repoSection(r, names[i], ui(r.repo))]);
+  return [trouble,
+    value.brain ? [h('div', { class: 'en-found' }, h('h2', { class: 'en-h', text: titleSays(query) }), h('span', { class: 'spacer' }),
+      h('span', { class: 'muted num', tip: 'Listed here', text: repositoriesSays(value.rows.length) }))] : noBrain(),
+    wrongOf(value.failed, 'wrong'),
+    sections,
+    value.rows.length || got.asking || !value.brain ? null : none(query, value)];
+}
+
+/** Later answers can go in above an opened row, or take its place among the newest: it stays, and where it is read.
+    `still`: the page stays where it is, as when a repository is opened or closed. */
+function drawAround(host, body, sig, make, still) {
   const reading = shown().filter((n) => n.of.path === n.of.key);
-  const top = reading[0]?.getBoundingClientRect().top;
+  const top = still ? undefined : reading[0]?.getBoundingClientRect().top;
   draw(body, sig, () => make(reading.map((n) => n.of.m)));
-  const now = reading.length && shown().find((n) => n.of.path === reading[0].of.path);
+  const now = top !== undefined && shown().find((n) => n.of.path === reading[0].of.path);
   if (now) host.scrollTop += now.getBoundingClientRect().top - top;
 }
 
 const addressOf = (query) => String(new URLSearchParams(Object.entries(query).filter(([, v]) => v)));
 
+/** One question to murmur into `held`; an answer nobody waits for any more is dropped. */
+async function read(held, path, current) {
+  try {
+    const got = await api(path);
+    if (!current() || older(got, held.got)) return false;
+    Object.assign(held, { got, failed: null });
+  } catch (e) {
+    if (!current()) return false;
+    held.failed = e;
+  }
+  return true;
+}
+
+/** Which repositories are open stays with this entry of the history: a reload and Back find them, a new visit does not. */
+const openKept = () => new Set(history.state?.open ?? []);
+
+const searching = ({ query }) => !!(query.q || query.repo);
+const inRepo = ({ query }, repo) => addressOf({ repo, kind: query.kind, all: query.all });
+const askedNow = (at) => (searching(at) ? [addressOf(at.query)] : [...at.open].map((repo) => inRepo(at, repo)));
+
+/** What the tab asks murmur. `at`: the query and the open repositories as they stand now. */
+function questions(at, paint) {
+  const listed = {};
+  /** By what was asked: the search, or one open repository. */
+  const had = new Map();
+  async function ask(address, again) {
+    const held = had.get(address) ?? {};
+    had.set(address, held);
+    if (await read(held, '/api/entire/memories?' + address + (again ? '&again=1' : ''), () => had.get(address) === held)) paint();
+  }
+  async function list(again) {
+    if (await read(listed, '/api/entire/repositories' + (again ? '?again=1' : ''), () => true)) paint();
+  }
+  const shownAgain = (again) => Promise.all(askedNow(at).map((address) => ask(address, again)));
+  const everything = (again) => Promise.all([list(again), shownAgain(again)]);
+  const found = () => [listed, ...had.values()].flatMap((h) => h.got?.value?.kinds ?? []);
+  const names = () => (listed.got?.value?.rows ?? []).map((r) => r.repo);
+  return { listed, had, ask, list, shownAgain, everything, found, names };
+}
+
+/** Under the field: what was asked for, or every repository. The second argument: the questions, and what opens one. */
+function bodyOf({ query, open }, { listed, had, ask, list, toggle }, reading) {
+  if (searching({ query })) {
+    const address = addressOf(query);
+    const held = had.get(address) ?? {};
+    return results(query, held.got, held.failed, () => ask(address), reading);
+  }
+  return repositoryList(query, listed, () => list(), (repo) => {
+    const address = inRepo({ query }, repo);
+    return { open, toggle, held: had.get(address), body: () => inside(repo, query, had.get(address), () => ask(address), reading) };
+  });
+}
+
 /* The search is in the address, so Back and a reload bring it back; another search drops what was found for the one before. */
-export function memoriesTab(host, tabs, reviews) {
-  let query = queryOf(inAddress());
-  let got = null;
-  let failed = null;
-  const address = () => addressOf(query);
-  async function search(again) {
-    const mine = address();
-    try {
-      const answer = await api('/api/entire/memories?' + mine + (again ? '&again=1' : ''));
-      if (mine !== address() || older(answer, got)) return undefined;
-      got = answer;
-      failed = null;
-    } catch (e) {
-      if (mine !== address()) return undefined;
-      failed = e;
-    }
-    return paint();
-  }
+export function memoriesTab(host, tabs) {
+  const at = { query: queryOf(inAddress()), open: openKept() };
+  const ui = questions(at, () => paint());
+  const { listed, had, ask, list, shownAgain, everything } = ui;
   function show(next) {
-    query = next;
-    got = null;
-    failed = null;
-    box.value = query.q;
-    all.checked = !!query.all;
+    at.query = next;
+    had.clear();
+    box.value = next.q;
+    all.checked = !!next.all;
     paint();
-    return search();
+    return shownAgain();
   }
-  const head = headOf(() => Promise.all([search(true), reloadShown(true)]));
-  const narrow = (more) => { askFor(more); show({ ...query, ...more }); };
-  const { form, box, repos, kinds, all } = filters({ query: () => query, rows: () => got?.value, narrow, submit: (next) => {
-    if (next.q === query.q) return search(true);
-    history.pushState(null, '', withAsked(entire('memories'), next));
+  ui.toggle = (repo) => {
+    if (!at.open.delete(repo)) {
+      at.open.add(repo);
+      ask(inRepo(at, repo));
+    }
+    history.replaceState({ ...history.state, open: [...at.open] }, '');
+    paint(true);
+  };
+  const head = headOf(() => Promise.all([everything(true), reloadShown(true)]));
+  const narrow = (more) => { askFor(more); show({ ...at.query, ...more }); };
+  const { form, box, repos, kinds, all } = filters({ query: () => at.query, narrow, found: ui.found, names: ui.names, submit: (next) => {
+    if (next.q === at.query.q) return shownAgain(true);
+    history.pushState(history.state, '', withAsked(entire('memories'), next));
     return show(next);
   } });
   const { egress, body } = panel(host, head.node, form);
-  window.addEventListener('popstate', () => show(queryOf(inAddress())));
+  window.addEventListener('popstate', () => { at.open = openKept(); show(queryOf(inAddress())); });
 
-  function paint() {
+  function paint(still) {
+    const { query } = at;
     const counts = tabs.map((t) => t.count?.());
     draw(head.tabs, JSON.stringify(counts), () => tabLinks(tabs, 'memories', counts));
-    head.asked.textContent = askedSays(got, failed);
+    const held = askedNow(at).map((address) => had.get(address) ?? {});
+    head.asked.textContent = searching(at) ? askedSays(held[0].got, held[0].failed) : askedSays(askedOf(held), null);
     repos.textContent = query.repo ? shortRepo(query.repo) : 'All repositories';
     kinds.textContent = query.kind || 'Any kind';
-    const told = reviews() ?? got?.value;
+    const told = listed.got?.value ?? held[0]?.got?.value;
     egress.textContent = (query.q ? '' : startSays(told) + ' ') + egressSays(told);
-    drawAround(host, body, JSON.stringify([address(), got, failed?.message]), (reading) => results(query, got, failed, search, reading));
+    const sig = JSON.stringify([addressOf(query), listed.got, listed.failed?.message, [...at.open], [...had].map(([a, h]) => [a, h.got, h.failed?.message])]);
+    drawAround(host, body, sig, (reading) => bodyOf(at, ui, reading), still);
   }
-  onRedraw('entire', (part) => { if (part === 'memories') search(); });
+  onRedraw('entire', (part) => {
+    if (part === 'repositories') list();
+    else if (part === 'memories') shownAgain();
+  });
   paint();
   return {
-    load: () => search(),
+    load: () => everything(),
     refresh() {
-      if (got?.asking) search();
+      if (listed.got?.asking) list();
+      askedNow(at).filter((address) => had.get(address)?.got?.asking).forEach((address) => ask(address));
       reloadAwaited();
       paint();
     },
