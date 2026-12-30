@@ -242,7 +242,7 @@ describe('an opened memory', () => {
       [RECALL]: { out: { facts: [] } } });
     await s.settled(() => s.page.review('ada', 'harbor', 7));
     const before = s.entire.calls().length;
-    expect((await open3()).value).toMatchObject({ memory: { online: true }, unsure: ['online'] });
+    expect((await open3()).value).toMatchObject({ memory: { online: true }, unsure: ['online'], noEgress: true });
     expect(s.entire.calls().slice(before).filter(({ args }) => args[0] === 'api' || args[0] === 'project')).toEqual([]);
   });
 

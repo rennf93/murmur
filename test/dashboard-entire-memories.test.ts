@@ -34,12 +34,15 @@ describe('a memory row', () => {
     ['still asking', { ...answer(), asking: true }, true, { buttons: [] }],
     ['not looked at online', answer({}, { unsure: ['online'] }), true, { buttons: [], note, link: true }],
     ['not looked at here', answer({}, { unsure: ['here'] }), true, { buttons: [], note, link: false }],
+    ['never asked online', answer({}, { unsure: ['here', 'online'], noEgress: true }), true, { buttons: [], note: 'Change it on Entire.', link: true }],
+    ['not looked at here, and never asked online', answer({ online: false }, { unsure: ['here'], noEgress: true }), true, { buttons: [], note, link: false }],
   ])('has the buttons the answer allows: %s', (_what, asked, may, expected) => {
     expect(lib.buttonsOf(asked, may)).toEqual(expected);
   });
 
   it('says where it could not look', () => {
-    expect(lib.unsureSays(['online', 'here'])).toEqual(['Could not look online.', 'Could not look on this computer.']);
+    expect(lib.unsureSays({ unsure: ['online', 'here'] })).toEqual(['Could not look online.', 'Could not look on this computer.']);
+    expect(lib.unsureSays({ unsure: ['online'], noEgress: true })).toEqual(['Entire is not asked on this computer: ENTIRE_BRAIN_NO_EGRESS is set.']);
   });
 });
 

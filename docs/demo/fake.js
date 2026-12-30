@@ -1591,7 +1591,7 @@ function demoReview(q) {
   return decided[row?.number]?.at ? { ...answer, at: decided[row.number].at } : answer;
 }
 
-/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, long or none. */
+/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, long or none. */
 const factId = (n) => 'fact:' + String(n).padStart(24, '0');
 // A commit of the review 109, so a memory leads to it and the session page names its review.
 commits.push({ repo: 'ada/harbor', sha: sha('7ad3c9e1b4'), title: 'Keep tide times in UTC', at: ago(50), branch: 'feat/tides', files: ['src/tides.ts'],
@@ -1624,7 +1624,7 @@ function demoMemories(q) {
     && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active' || m.stillHere));
   const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
   const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q'), rows: rows.map(bare), failed, brain: DEMO !== 'nobrain',
-    asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: false, kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
+    asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: DEMO === 'noegress', kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
   return DEMO === 'asking' ? { ...answer, asking: true } : answer;
 }
 function demoMemory(q) {
@@ -1635,7 +1635,7 @@ function demoMemory(q) {
   for (let m = memory; m?.next; ) { m = all.find((o) => o.id === m.next); if (m) newer.push(bare(m)); }
   const older = [];
   for (let m = memory; m; ) { m = all.find((o) => o.next === m.id); if (m) older.push(bare(m)); }
-  return { value: { memory: bare(memory), newer, older, unsure: DEMO === 'unsure' ? ['online'] : [], title: memory.commit ? 'Keep tide times in UTC' : null,
+  return { value: { memory: bare(memory), newer, older, unsure: ['unsure', 'noegress'].includes(DEMO) ? ['online'] : [], noEgress: DEMO === 'noegress', title: memory.commit ? 'Keep tide times in UTC' : null,
     handle: memory.commit ? 'web-builder' : null, review: memory.commit ? { owner: 'ada', repo: 'harbor', number: 83, pr: 109, title: OPEN[0][5] } : null },
   at: q.get('again') ? Date.now() : ago(1), asking: false };
 }

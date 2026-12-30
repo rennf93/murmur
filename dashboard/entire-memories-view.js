@@ -134,7 +134,7 @@ function from(v, m, may, path, acts) {
     ? h('div', { class: 'en-chain' }, h('p', { class: 'en-chain-h', text: title }), list.map((n) => memoryRow(n, may, path + '>' + keyOfMemory(n))))
     : null);
   // What can be done stands above the chain, so it is clear which memory it is about.
-  return [links.length ? h('div', { class: 'en-links' }, links) : null, unsureSays(v.unsure).map((text) => h('p', { class: 'note-l', text })), acts,
+  return [links.length ? h('div', { class: 'en-links' }, links) : null, unsureSays(v).map((text) => h('p', { class: 'note-l', text })), acts,
     chain('Replaced by', v.newer), chain('It replaced', v.older)];
 }
 

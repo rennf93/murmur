@@ -43,11 +43,13 @@ export function buttonsOf(asked, may) {
   const half = m.stillHere ? m.status === 'retracted' && 'retractHere' : m.rewritten && 'retractOld';
   if (!half && m.status !== 'active') return { buttons: [] };
   if (v.unsure.length) {
-    return { buttons: [], note: 'Could not look everywhere it may be. Refresh before you change it.', link: v.unsure.includes('online') };
+    const link = v.unsure.includes('online');
+    return { buttons: [], note: link && v.noEgress ? 'Change it on Entire.' : 'Could not look everywhere it may be. Refresh before you change it.', link };
   }
   return { buttons: half ? [half] : [m.online && !m.kept && 'keep', 'replace', 'retract'].filter(Boolean) };
 }
-export const unsureSays = (unsure) => unsure.map((w) => (w === 'online' ? 'Could not look online.' : 'Could not look on this computer.'));
+export const unsureSays = ({ unsure, noEgress }) => unsure.map((w) => (w === 'here' ? 'Could not look on this computer.'
+  : noEgress ? 'Entire is not asked on this computer: ENTIRE_BRAIN_NO_EGRESS is set.' : 'Could not look online.'));
 
 /** The request of one press: what the answer on screen says about the memory, never more places than that. */
 export const decision = (what, m, text) => ({ do: what, repo: m.repo, id: m.id, at: placesOf(m), ...(what === 'replace' ? { text } : {}) });

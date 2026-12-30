@@ -171,6 +171,8 @@ export interface Chain {
   older: Memory[];
   // Where it could not be asked for, so that it may be there too.
   unsure: Where[];
+  // ENTIRE_BRAIN_NO_EGRESS: no refresh changes what is unsure online.
+  noEgress: boolean;
 }
 
 export interface BrainOptions {
@@ -492,6 +494,6 @@ export class Brain {
       older.push(...more);
       after = more.map((m) => m.id);
     }
-    return { ok: true, value: { memory: self, newer, older, unsure } };
+    return { ok: true, value: { memory: self, newer, older, unsure, noEgress: this.noEgress } };
   }
 }
