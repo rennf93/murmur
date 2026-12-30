@@ -401,7 +401,10 @@ export class EntirePage {
       rows.sort((a, b) => b.at - a.at);
       const answer = { rows, failed: wrong.map(({ project, answer: { text } }) => ({ project, text })) };
       const of = (group: ReviewRow['group']): ReviewRow[] => rows.filter((r) => r.group === group);
+      const before = new Map(((this.kept.get('reviews')?.value as Reviews | null | undefined)?.rows ?? []).map((r) => [keyOf(r), r.sessions]));
       for (const row of rows) {
+        // Until the broker has answered again: a row that is on top for its session stays there.
+        row.sessions = before.get(keyOf(row)) ?? [];
         const have = this.looked.get(keyOf(row));
         if (have?.at === row.at) row.approval = have.approval;
       }

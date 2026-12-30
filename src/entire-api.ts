@@ -66,9 +66,10 @@ export async function tell(args: string[], set: EntireOptions & { cwd?: string; 
   }
   const value = parse(got.out);
   if (got.code === 0) return value === undefined ? failed('unknown', 'the answer is not JSON', { unsure: true }) : { ok: true, value };
-  const { status, code, detail, error } = fieldsOf(value);
-  const words = [detail, error].find((v): v is string => typeof v === 'string' && v !== '');
-  // Brain on this computer needs no login, and what ends with an error there did nothing.
+  // Brain on this computer says no on stderr, as JSON over several lines.
+  const { status, code, detail, error, message } = fieldsOf(value ?? parse(got.err));
+  const words = [detail, error, message].find((v): v is string => typeof v === 'string' && v !== '');
+  // It needs no login, and what ends with an error there did nothing.
   const local = args[0] === 'brain';
   // Without a login the command ends before it asks anything, so there is no 401 then.
   if (!local && (status === 401 || words === undefined)) {

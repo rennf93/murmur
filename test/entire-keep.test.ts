@@ -16,7 +16,7 @@ const ONLINE = '/api/v1/brain/repos/' + ID(50) + '/memories/' + FACT_ID(1);
 const RECALL = 'brain recall --json --no-global --k 20 --all -- The harbor opens at six';
 const RETRACT = 'brain memories retract ' + FACT_ID(1) + ' --json';
 const OF_REVIEW = '/api/v1/brain/repos/' + ID(50) + '/memories?trail=' + ID(2007);
-const TEXT = '-x "The harbor"\nopens at @/etc/passwd $(id)';
+const TEXT = '--path=x.y.z "The harbor"\nopens at @/etc/passwd $(id)';
 const REMEMBER = 'brain remember --json --path=project.tides.gotcha --kind=gotcha -- ' + TEXT;
 const local = (n: number, more: object = {}): Record<string, unknown> =>
   ({ id: FACT_ID(n), kind: 'gotcha', text: 'The harbor opens at six', status: 'active', paths: ['project.tides.gotcha'], created_at: '2026-12-01T10:00:00Z', ...more });
@@ -68,17 +68,17 @@ describe('a decision on a memory', () => {
     ['Entire breaks off', 'replace', ['online'], { ['PATCH ' + ONLINE]: REFUSED }, { why: 'refused', unsure: true }, 1],
     ['Entire does not name the new one', 'replace', ['online'], { ['PATCH ' + ONLINE]: { out: {} } }, { why: 'unknown', unsure: true }, 1],
     ['Entire takes the text for the same', 'replace', ['online'], { ['PATCH ' + ONLINE]: { out: onlineMemory(1) } }, { why: 'refused', text: 'Entire sees no difference between the two texts' }, 1],
-    ['the second half fails', 'retract', ['online', 'here'], { [RETRACT]: { code: 1, err: 'no memory ' + FACT_ID(1) } }, { why: 'refused', half: 'online', text: 'no memory ' + FACT_ID(1) }, 2],
-    ['Brain fails', 'retract', ['here'], { [RETRACT]: { code: 1, err: 'locked' } }, { why: 'refused', text: 'locked' }, 1],
-    ['Brain cannot be asked how it is filed', 'replace', ['here'], { [RECALL]: { code: 1, err: 'locked' } }, { why: 'refused', text: 'locked' }, 0],
-    ['Brain has it no more', 'replace', ['here'], { [RECALL]: { out: { facts: [local(3)] } } }, { why: 'refused', text: 'Brain does not have it as an active memory on this computer any more' }, 0],
+    ['the second half fails', 'retract', ['online', 'here'], { [RETRACT]: { code: 1, brainErr: 'no memory ' + FACT_ID(1) } }, { why: 'refused', half: 'online', text: 'no memory ' + FACT_ID(1) }, 2],
+    ['Brain fails', 'retract', ['here'], { [RETRACT]: { code: 1, brainErr: 'locked' } }, { why: 'refused', text: 'locked' }, 1],
+    ['Brain cannot be asked how it is filed', 'replace', ['here'], { [RECALL]: { code: 1, brainErr: 'locked' } }, { why: 'refused', text: 'locked' }, 0],
+    ['Brain has it no more', 'replace', ['here'], { [RECALL]: { out: { facts: [local(3)] } } }, { why: 'refused', text: 'Brain did not find it among its active memories on this computer' }, 0],
     ['it is replaced here already', 'replace', ['here'], { [RECALL]: { out: { facts: [local(1, { status: 'superseded' })] } } }, { why: 'refused' }, 0],
     ['Brain files it nowhere', 'replace', ['here'], { [RECALL]: { out: { facts: [local(1, { paths: ['Not a path'] })] } } }, { why: 'refused' }, 0],
-    ['the new text is not taken', 'replace', ['here'], { [REMEMBER]: { code: 1, err: 'disk full' } }, { why: 'refused', text: 'disk full' }, 1],
+    ['the new text is not taken', 'replace', ['here'], { [REMEMBER]: { code: 1, brainErr: 'disk full' } }, { why: 'refused', text: 'disk full' }, 1],
     ['Brain does not name the new one', 'replace', ['here'], { [REMEMBER]: { out: {} } }, { why: 'unknown', unsure: true }, 1],
     // Its id comes from its words: taking the old one back would take the new one back.
     ['Brain takes the text for the same', 'replace', ['here'], { [REMEMBER]: { out: local(1) } }, { why: 'refused', text: 'Brain sees no difference between the two texts' }, 1],
-    ['the old one stays', 'replace', ['here'], { [RETRACT]: { code: 1, err: 'locked' } }, { why: 'refused', half: 'new', text: 'locked' }, 2],
+    ['the old one stays', 'replace', ['here'], { [RETRACT]: { code: 1, brainErr: 'locked' } }, { why: 'refused', half: 'new', text: 'locked' }, 2],
   ])('says so when %s', async (_, what, at, replies, expected, sent) => {
     s.entire.answer(replies);
     const done = await decideMemory(s.page, press(what, at));
@@ -193,7 +193,7 @@ describe('an opened memory', () => {
     ['nothing of its repository is online', true, { [PROBE]: { out: { items: [] } } }, { memory: { online: false }, unsure: [] }],
     ['Entire does not say', true, { [PROBE]: some, [ONLINE]: REFUSED }, { memory: { online: false }, unsure: ['online'] }],
     ['Entire cannot be asked for the repository', true, { [PROBE]: REFUSED, [ONLINE]: REFUSED }, { unsure: ['online'] }],
-    ['Brain does not say', false, { [RECALL]: { code: 1, err: 'locked' } }, { memory: { here: false, online: true }, unsure: ['here'] }],
+    ['Brain does not say', false, { [RECALL]: { code: 1, brainErr: 'locked' } }, { memory: { here: false, online: true }, unsure: ['here'] }],
     ['there is no Brain here', false, { 'brain path': NO_BRAIN, [RECALL]: NO_BRAIN }, { memory: { here: false, online: true }, unsure: [] }],
     ['its region is not known', true, { [PROBE]: some, [ONLINE]: { out: onlineMemory(1) }, 'project list --json': { out: [] } }, { memory: { online: false }, unsure: ['online'] }, { region: undefined }],
     ['its repository is not connected', true, {}, { memory: { online: false }, unsure: [] }, { repo: 'ada/kite' }],
@@ -230,7 +230,7 @@ describe('what is asked for a memory', () => {
   it.each<[string, unknown]>([
     ['nothing', null], ['no such decision', { ...whole, do: 'edit' }], ['no repository', { ...whole, repo: '../x' }], ['a repository that is a number', { ...whole, repo: 7 }], ['no memory', { ...whole, id: 'fact:1' }],
     ['no id', { ...whole, id: null }], ['no place', { ...whole, at: [] }], ['places that are none', { ...whole, at: 'here' }], ['to keep one that is only here', { ...whole, do: 'keep' }],
-    ['to replace it with nothing', { ...whole, do: 'replace', text: ' \n' }], ['a text that is too long', { ...whole, do: 'replace', text: '\u00e9'.repeat(8193) }],
+    ['to replace it with nothing', { ...whole, do: 'replace', text: ' \n' }], ['a text that is too long', { ...whole, do: 'replace', text: '\u00e9'.repeat(8193) }], ['a text no command takes', { ...whole, do: 'replace', text: 'a\0b' }],
   ])('is refused in words when it is %s', (_, body) => {
     expect(memoryDecisionOf(body)).toEqual(expect.any(String));
   });

@@ -218,8 +218,8 @@ export class Brain {
   }
 
   // The memories another answer showed: they can be opened and decided on as those a search found.
-  learn(memories: Memory[], place: Connected): void {
-    this.places.set(place.repo.toLowerCase(), place);
+  learn(memories: Memory[], place?: Connected): void {
+    if (place !== undefined) this.places.set(place.repo.toLowerCase(), place);
     for (const m of memories) if (!this.seen.has(keyOf(m.repo, m.id))) this.seen.set(keyOf(m.repo, m.id), m);
   }
 
@@ -239,7 +239,7 @@ export class Brain {
     if (!got.ok) return failed(got.why, got.text);
     const found = got.value.find((f) => f.id === id);
     const paths = Array.isArray(found?.paths) ? found.paths.filter((p): p is string => typeof p === 'string' && PATH.test(p)) : [];
-    if (found?.status !== 'active' || paths.length === 0) return failed('refused', 'Brain does not have it as an active memory on this computer any more');
+    if (found?.status !== 'active' || paths.length === 0) return failed('refused', 'Brain did not find it among its active memories on this computer');
     return { ok: true, value: { paths, kind: said(found.kind) } };
   }
 
@@ -467,6 +467,7 @@ export class Brain {
       older.push(...more);
       after = more.map((m) => m.id);
     }
+    this.learn([...newer, ...older]);
     return { ok: true, value: { memory: self, newer, older, unsure } };
   }
 }
