@@ -2006,6 +2006,11 @@ describe('what the thread pages and the tree read', () => {
     }
   });
 
+  it('gives an empty first text for a thread that has no message yet', () => {
+    const id = store.createThread('ann', 1);
+    expect(store.headings([id]).get(id)).toMatchObject({ general: null, first: '' });
+  });
+
   it('reads the tree in step with its size, up to 1,200 threads and 10,000 messages', () => {
     store.close();
     // Every thread has as many messages in the sixteenth as in the whole.
