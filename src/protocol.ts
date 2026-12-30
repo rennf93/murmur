@@ -824,7 +824,7 @@ export interface InboxMessage {
   id: number;
   type: 'inbox';
   unreadOnly: boolean;
-  // Another session's inbox, without fyi and status; for the owner's connection only.
+  // What waits for another session's answer; for the owner's connection only.
   handle?: string;
 }
 
