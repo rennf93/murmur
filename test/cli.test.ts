@@ -1958,7 +1958,7 @@ describe('dashboard command', () => {
       const cap = capture();
       const run = runCli(['dashboard', '--port', String(await loopbackPort()), '--no-open'], cap.io);
       const url = await urlOf(cap, run);
-      const body = JSON.stringify({ do: 'approve', owner: 'ada', repo: 'harbor', number: 7, seen: { head: SHA(1), base: 'main', into: 'main', auto: false, beneath: [] } });
+      const body = JSON.stringify({ do: 'approve', owner: 'ada', repo: 'harbor', number: 7, seen: { head: SHA(1), base: 'main', into: 'main', beneath: [] } });
       await fetch('http://127.0.0.1:' + url.port + '/api/entire/act', { method: 'POST', body, headers: { authorization: 'Bearer ' + keyFor(access), 'content-type': 'application/json', connection: 'close' } });
       handlers.get('SIGINT')?.();
       expect(await run).toBe(0);

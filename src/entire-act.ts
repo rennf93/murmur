@@ -2,15 +2,17 @@
 
 import { COMMIT, OWNER_REPO, ULID, ask, failed, fieldsOf, numberOf, said } from './entire-api.js';
 import type { Answer, Failed } from './entire-api.js';
-import type { Current, EntirePage, May } from './entire-view.js';
+import type { Core, Current, EntirePage, May } from './entire-view.js';
 
 // A merge can take GitHub a while, and ending the question early leaves open whether it was done.
 const WRITE_MS = 30_000;
-// Entire takes 64 KB.
-const TEXT_MAX = 16 * 1024;
+// The session gets it whole, in one message with the line above it.
+const TEXT_MAX = 3500;
 
 const ON_REVIEW = ['approve', 'withdraw', 'request_changes', 'ready', 'merge'] as const;
 const ON_FINDING = ['resolve', 'dismiss', 'reopen'] as const;
+// Opens no gate, so it can merge nothing.
+const HARMLESS: ReadonlyArray<Decision['do']> = ['withdraw', 'request_changes', 'reopen'];
 const STATUS = { resolve: 'resolved', dismiss: 'dismissed', reopen: 'open' } as const;
 const NEEDS: Record<(typeof ON_REVIEW)[number], keyof May> = { approve: 'approve', withdraw: 'withdraw', request_changes: 'request', ready: 'ready', merge: 'merge' };
 
@@ -20,8 +22,6 @@ export interface Seen {
   base: string;
   // Where a merge lands.
   into: string | null;
-  // It merges by itself once its gates pass.
-  auto: boolean;
   // The changes a merge takes along, by number.
   beneath: number[];
 }
@@ -40,7 +40,8 @@ export interface Decision {
 
 // `moved`: the branch has another commit now, or none. `changed`: something else the owner saw is no longer so. `busy`: another
 // decision on the same review is under way. In all three nothing was sent, or Entire took nothing. `merging`: it is being merged already.
-export type Done = { ok: true; into?: string } | (Omit<Failed, 'why'> & { why: Failed['why'] | 'moved' | 'changed' | 'busy' | 'merging'; head?: string | null });
+// `told`: the session that got a message about it, null when murmur does not know one.
+export type Done = { ok: true; into?: string; told?: string | null } | (Omit<Failed, 'why'> & { why: Failed['why'] | 'moved' | 'changed' | 'busy' | 'merging'; head?: string | null });
 
 // Words say what is wrong with it.
 export function decisionOf(body: unknown): Decision | string {
@@ -53,12 +54,12 @@ export function decisionOf(body: unknown): Decision | string {
   if (what === undefined) return 'do must be one of ' + [...ON_REVIEW, ...ON_FINDING].join(', ');
   if (typeof b.owner !== 'string' || typeof b.repo !== 'string' || !OWNER_REPO.test(b.owner + '/' + b.repo) || number === null) return 'a decision needs an owner, a repository and a number';
   if (typeof seen.head !== 'string' || !COMMIT.test(seen.head)) return 'a decision needs the whole commit it is about';
-  if (typeof seen.base !== 'string' || (seen.into !== null && typeof seen.into !== 'string') || typeof seen.auto !== 'boolean' || !Array.isArray(seen.beneath) || seen.beneath.some((n) => numberOf(n) === null)) return 'a decision needs what was seen';
+  if (typeof seen.base !== 'string' || (seen.into !== null && typeof seen.into !== 'string') || !Array.isArray(seen.beneath) || seen.beneath.some((n) => numberOf(n) === null)) return 'a decision needs what was seen';
   if (text.length > TEXT_MAX) return 'the text is too long';
   if (what === 'request_changes' && text === '') return 'say what has to change';
   if (onFinding && (typeof b.review !== 'string' || !ULID.test(b.review) || typeof b.finding !== 'string' || !ULID.test(b.finding))) return 'which finding?';
   return {
-    do: what, owner: b.owner, repo: b.repo, number, text, seen: { head: seen.head, base: seen.base, into: seen.into, auto: seen.auto, beneath: seen.beneath as number[] },
+    do: what, owner: b.owner, repo: b.repo, number, text, seen: { head: seen.head, base: seen.base, into: seen.into, beneath: seen.beneath as number[] },
     ...(onFinding ? { review: b.review as string, finding: b.finding as string } : {}),
   };
 }
@@ -67,7 +68,7 @@ export function decisionOf(body: unknown): Decision | string {
 function differs(d: Decision, { core, beneath, into }: Current): Done | null {
   const { seen } = d;
   if (core.head !== seen.head) return { ...failed('refused', 'the branch moved'), why: 'moved', head: core.head };
-  const same = core.base === seen.base && core.auto === seen.auto
+  const same = core.base === seen.base
     && (d.do !== 'merge' || (into !== null && into === seen.into && beneath!.map((c) => c.number).join() === seen.beneath.join()));
   return same ? null : { ...failed('refused', 'it changed since you looked'), why: 'changed' };
 }
@@ -90,6 +91,27 @@ function send(d: Decision, { repoId, region }: Current, page: EntirePage): Promi
   }
 }
 
+const SAID: Record<(typeof ON_REVIEW)[number], string> = { approve: 'Approved', withdraw: 'Approval withdrawn', request_changes: 'Changes requested', ready: 'Marked ready for review', merge: 'Merged' };
+
+// The session that made the newest commit hears of it: in an open thread that names a commit of its own, else in its direct channel.
+// Only what the owner wrote and names murmur has checked go in: an @ in a title from Entire would wake somebody.
+async function tellMaker(page: EntirePage, d: Decision, { branch, pr }: Core): Promise<string | null> {
+  const commits = await page.commits(d.owner, d.repo, branch);
+  const made = page.review(d.owner, d.repo, d.number).value?.made;
+  const to = commits.flatMap((c) => c.sessions)[0] ?? (made !== undefined && 'list' in made ? made.list.find((m) => m.handle !== null)?.handle : null) ?? null;
+  if (to === null) return null;
+  const naming = new Set(commits.filter((c) => c.sessions.includes(to)).flatMap((c) => c.threads.filter((t) => t.named).map((t) => t.threadId)));
+  const open = naming.size === 0 ? null : await page.murmur<{ threads: Array<{ threadId: number }> }>({ type: 'threads', participant: to, filter: 'open', limit: 50 });
+  const what = d.owner + '/' + d.repo + ' ' + (pr === null ? 'change ' + String(d.number) : 'pull request ' + String(pr));
+  const sent = await page.murmur({
+    type: 'send', threadId: open?.threads.find((t) => naming.has(t.threadId))?.threadId ?? null, to: [to],
+    // A status wakes nobody. Changes are for somebody to make.
+    kind: d.do === 'request_changes' ? 'action' : 'status', references: [what, d.seen.head.slice(0, 7)],
+    body: SAID[d.do as keyof typeof SAID] + ' on Entire: ' + what + ' at ' + d.seen.head.slice(0, 7) + '.' + (d.text === '' ? '' : '\n\n' + d.text),
+  });
+  return sent === null ? null : to;
+}
+
 export async function decide(page: EntirePage, d: Decision): Promise<Done> {
   // So a double press, or two devices, decide once.
   const name = [d.owner, d.repo, String(d.number)].join('/').toLowerCase();
@@ -103,11 +125,12 @@ export async function decide(page: EntirePage, d: Decision): Promise<Done> {
     }
     const other = differs(d, before.value);
     if (other !== null) return other;
+    if (before.value.core.auto && !HARMLESS.includes(d.do)) return failed('refused', 'it merges by itself once its gates pass, so this is decided on Entire');
     if (!(d.do in STATUS) && !before.value.core.may[NEEDS[d.do as keyof typeof NEEDS]]) return failed('refused', 'Entire does not allow this now');
     const got = await send(d, before.value, page);
     if (got.ok) {
       const { mergedBase } = fieldsOf(got.value);
-      return { ok: true, ...(typeof mergedBase === 'string' ? { into: said(mergedBase) } : {}) };
+      return { ok: true, ...(typeof mergedBase === 'string' ? { into: said(mergedBase) } : {}), ...(d.do in STATUS ? {} : { told: await tellMaker(page, d, before.value.core) }) };
     }
     if (got.code === 'merge_pending' || got.code === 'merge_in_progress') return { ...got, why: 'merging' };
     // approval_head_mismatch and merge_head_mismatch: Entire looks at the commit last, so it can have moved since the look above.
@@ -119,6 +142,6 @@ export async function decide(page: EntirePage, d: Decision): Promise<Done> {
     return head === d.seen.head ? { ...got, why: 'changed' } : { ...got, why: 'moved', head };
   } finally {
     page.deciding.delete(name);
-    page.renew(d.owner, d.repo, d.number);
+    page.renew(d.owner, d.repo, d.number, !(d.do in STATUS));
   }
 }

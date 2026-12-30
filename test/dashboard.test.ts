@@ -1710,7 +1710,7 @@ describe('the Entire page', () => {
     }
   });
 
-  const press = { do: 'request_changes', owner: 'ada', repo: 'harbor', number: 7, text: 'Name the limit', seen: { head: SHA(1), base: 'main', into: 'main', auto: false, beneath: [] } };
+  const press = { do: 'request_changes', owner: 'ada', repo: 'harbor', number: 7, text: 'Name the limit', seen: { head: SHA(1), base: 'main', into: 'main', beneath: [] } };
   const APPROVALS = 'POST /api/v1/repos/' + ID(50) + '/changes/7/approvals';
 
   it('takes a decision from any signed-in browser, and notes it without its text', async () => {
@@ -1719,7 +1719,7 @@ describe('the Entire page', () => {
     const phone = signedIn();
     access.set({ sharing: true });
     try {
-      expect((await call(d, 'POST', '/api/entire/act', { body: press, key: phone, remote: true })).body).toEqual({ ok: true });
+      expect((await call(d, 'POST', '/api/entire/act', { body: press, key: phone, remote: true })).body).toEqual({ ok: true, told: null });
       expect((await call(d, 'POST', '/api/entire/act', { body: { ...press, seen: { ...press.seen, head: SHA(2) } } })).body).toMatchObject({ ok: false, why: 'moved', head: SHA(1) });
     } finally {
       access.set({ sharing: false });

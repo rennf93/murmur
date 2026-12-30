@@ -121,7 +121,7 @@ export interface Review {
   github: string | null;
   gates: Gate[];
   may: May;
-  // It merges by itself once its gates pass, so an approval can be a merge.
+  // It merges by itself once its gates pass. Then whatever may open the last gate is decided on Entire.
   auto: boolean;
   // Merging past a gate is only linked.
   past: boolean;
@@ -185,9 +185,8 @@ function gateOf(gate: Fields, me: string): Gate {
   return base;
 }
 
-type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'into' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting'>;
+export type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'into' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting'>;
 
-// The change itself, with its gates. Null when a field is missing without which nothing can be decided.
 // A change with where it lives.
 export interface Current {
   repoId: string;
@@ -198,7 +197,9 @@ export interface Current {
   into: string | null;
 }
 
-export function changeOf(answer: unknown, me: string): { id: string; core: Core } | null {
+// The change itself, with its gates. Null when a field is missing without which nothing can be decided.
+// `wants`: an approval is all that is missing, and this account may give it.
+export function changeOf(answer: unknown, me: string): { id: string; core: Core; wants: boolean } | null {
   const v = fieldsOf(answer);
   const number = numberOf(v.number);
   // A branch without a commit has none, and says so.
@@ -213,26 +214,23 @@ export function changeOf(answer: unknown, me: string): { id: string; core: Core 
   const action = (name: string): Fields => fieldsOf(actions[name]);
   const on = (name: string): boolean => action(name).state === 'enabled';
   const open = v.status === 'open' && head !== null;
-  const gate = gates.find((g) => g.blocking && (g.state === 'failed' || g.state === 'waiting'));
+  const shut = gates.filter((g) => g.blocking && (g.state === 'failed' || g.state === 'waiting'));
+  const auto = fieldsOf(v.auto_merge).enabled === true;
+  const giving = open && on('approve');
   return {
     id: v.id,
     core: {
       number, pr: numberOf(v.gh_pr_id), title: said(v.title), branch: said(v.branch), base: said(v.base), status: said(v.status), head, draft, conflict, github, gates,
-      stop: draft ? { why: 'draft' } : conflict === 'conflicting' ? { why: 'conflict' } : gate !== undefined ? { why: 'gate', key: gate.key } : github !== null ? { why: 'github' } : null,
+      stop: draft ? { why: 'draft' } : conflict === 'conflicting' ? { why: 'conflict' } : shut[0] !== undefined ? { why: 'gate', key: shut[0].key } : github !== null ? { why: 'github' } : null,
       may: {
-        approve: open && on('approve'), withdraw: open && on('withdraw_approval'), merge: open && on('merge'), ready: open && draft,
-        request: open && (on('approve') || (action('approve').state === 'blocked' && action('approve').reason === 'already_approved')), memories: on('edit_memories'),
+        approve: giving && !auto, withdraw: open && on('withdraw_approval'), merge: open && on('merge') && !auto, ready: open && draft && !auto,
+        request: open && (giving || (action('approve').state === 'blocked' && action('approve').reason === 'already_approved')), memories: on('edit_memories'),
       },
-      past: on('merge_with_bypass'), auto: fieldsOf(v.auto_merge).enabled === true,
+      past: on('merge_with_bypass'), auto,
     },
+    wants: giving && !draft && conflict !== 'conflicting' && shut.length === 1 && shut[0]!.key === 'approvals',
   };
 }
-
-// Whether an approval is all that is missing, and this account may give it.
-const wantsApproval = ({ may, draft, conflict, gates }: Core): boolean => {
-  const open = gates.filter((g) => g.blocking && (g.state === 'failed' || g.state === 'waiting'));
-  return may.approve && !draft && conflict !== 'conflicting' && open.length === 1 && open[0]!.key === 'approvals';
-};
 
 function findingOf(c: Fields): Finding[] {
   if (typeof c.id !== 'string' || !ULID.test(c.id) || typeof c.review_id !== 'string' || !ULID.test(c.review_id)) return [];
@@ -341,11 +339,11 @@ export class EntirePage {
   }
 
   // Null when the broker is away or older than the question: the rest of the page stands without it.
-  private murmur<T>(msg: object): Promise<T | null> {
+  murmur<T>(msg: object): Promise<T | null> {
     return this.o.request<T>(msg).catch(() => null);
   }
 
-  private async commits(owner: string, repo: string, branch: string): Promise<CommitInfo[]> {
+  async commits(owner: string, repo: string, branch: string): Promise<CommitInfo[]> {
     return (await this.murmur<CommitsResult>({ type: 'commits', action: 'list', repo: owner + '/' + repo, branch }))?.commits ?? [];
   }
 
@@ -370,7 +368,7 @@ export class EntirePage {
         const region = projects.value.find((p) => p.owner === row.owner)!.region;
         const [change, commits] = await Promise.all([this.change(row.owner, row.repo, row.number, region), this.commits(row.owner, row.repo, row.branch)]);
         const read = change.ok ? changeOf(change.value, me) : null;
-        row.approval = read === null ? null : wantsApproval(read.core);
+        row.approval = read?.wants ?? null;
         row.sessions = [...new Set(commits.flatMap((c) => c.sessions))];
       });
       return { ok: true, value: answer };
@@ -412,14 +410,15 @@ export class EntirePage {
   }
 
   // After a decision: what was asked before it no longer counts.
-  renew(owner: string, repo: string, number: number): void {
-    const names = ['reviews', ['review', owner, repo, String(number)].join('/')];
-    for (const name of names) {
+  renew(owner: string, repo: string, number: number, list: boolean): void {
+    const again = <T>(name: string, look: () => Asked<T>): void => {
       const kept = this.kept.get(name);
       if (kept?.asking) kept.dated = true;
-    }
-    this.review(owner, repo, number, true);
-    if (this.kept.has('reviews')) this.reviews(true);
+      if (kept !== undefined) look();
+    };
+    again(['review', owner, repo, String(number)].join('/'), () => this.review(owner, repo, number, true));
+    // With the list come up to 24 questions more.
+    if (list) again('reviews', () => this.reviews(true));
   }
 
   private change(owner: string, repo: string, number: number, region: string): Promise<Answer<unknown>> {

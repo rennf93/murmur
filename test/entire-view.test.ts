@@ -104,6 +104,7 @@ describe('the open reviews', () => {
     ['a gate that does not block fails too', [7, {}, {}, { gates: [approvals('pending', 0), gate('tests', 'failed', { blocking: false })] }], true],
     ['a check still runs', [7, {}, {}, { gates: [approvals('pending', 0), gate('checks', 'pending')] }], false],
     ['only a check fails', [7, {}, {}, { gates: [approvals('passed', 1), gate('checks', 'failed')] }], false],
+    ['it would merge by itself then', [7, { auto_merge: { enabled: true } }], true],
     ['it is a draft', [7, { ready_for_review: false }], false],
     ['it has a conflict', [7, {}, {}, { conflict_status: 'conflicting' }], false],
     ['this account may not approve', [7, {}, { approve: { state: 'unavailable', reason: 'no_push' } }], false],
@@ -348,7 +349,8 @@ describe('what a change says', () => {
     ['ready for a draft', [7, { ready_for_review: false }, { approve: off, edit_memories: off }], ['ready']],
     ['no decision on a closed one', [7, { status: 'merged', ready_for_review: false }, { withdraw_approval: on, merge: on }], ['memories']],
     ['no decision without a commit', [7, { head_sha: null }, { merge: on }], ['memories']],
-    ['nothing more when it merges by itself', [7, { auto_merge: { enabled: true } }], ['approve', 'request', 'memories']],
+    ['nothing that can open a gate when it merges by itself', [7, { auto_merge: { enabled: true } }, { withdraw_approval: on, merge: on }], ['withdraw', 'request', 'memories']],
+    ['no ready for a draft that merges by itself', [7, { auto_merge: { enabled: true }, ready_for_review: false }, { approve: off, edit_memories: off }], []],
     ['nothing when it names no actions', [7, { actions: null }], []],
   ])('may be done: %s', (_, args, may) => {
     expect(Object.entries(core(...args).may).filter(([, yes]) => yes).map(([name]) => name).sort()).toEqual(may.sort());
