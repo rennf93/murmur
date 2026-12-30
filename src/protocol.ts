@@ -122,6 +122,7 @@ export type ErrorCode =
   | 'unknown_group'
   | 'unknown_thread'
   | 'unknown_message'
+  | 'unknown_file'
   | 'duplicate'
   | 'rate_limited'
   | 'cap_inbox'
@@ -158,6 +159,15 @@ export interface MessageSummary {
   // The groups it was sent to (canonical names, no @); empty for a reply or an older message.
   groups: string[];
   createdAt: number;
+  // In the order they were given; left out without any.
+  files?: FileInfo[];
+}
+
+export interface FileInfo {
+  id: number;
+  name: string;
+  type: string;
+  size: number;
 }
 
 export interface MessageFull extends MessageSummary {
@@ -593,6 +603,7 @@ export interface WaitReply {
   owner?: OwnerBy;
   verdict: Verdict | null;
   body: string;
+  files?: FileInfo[];
 }
 
 export interface WaitResult {
@@ -738,6 +749,8 @@ export interface SendMessage {
   topic?: string;
   // With a topic that is not there yet: one line on what belongs in it.
   purpose?: string;
+  // 1 to 5 files the sender uploaded with file-put.
+  files?: number[];
 }
 
 export interface ReplyMessage {
@@ -751,6 +764,41 @@ export interface ReplyMessage {
   kind?: MessageKind;
   // Handles, session names or groups to add to the ones waiting.
   to?: string[];
+  files?: number[];
+}
+
+// One piece of an upload. offset 0 starts one; the next offset is what has arrived.
+export interface FilePutMessage {
+  v: number;
+  id: number;
+  type: 'file-put';
+  name: string;
+  size: number;
+  offset: number;
+  // base64
+  data: string;
+}
+
+export interface FilePutResult {
+  got: number;
+  // With the last byte.
+  file?: FileInfo;
+}
+
+export interface FileGetMessage {
+  v: number;
+  id: number;
+  type: 'file-get';
+  fileId: number;
+  offset: number;
+}
+
+export interface FileGetResult {
+  file: FileInfo;
+  // Of the whole content: its name on disk, and what a fetch checks.
+  sha: string;
+  data: string;
+  end: boolean;
 }
 
 export interface AckMessage {
@@ -798,6 +846,8 @@ export interface ThreadMessage {
   roots?: boolean;
   before?: number;
   root?: number;
+  // Set by a CLI on another machine that reads without registering: file lines name the command, not a path.
+  away?: boolean;
 }
 
 export interface SearchMessage {
@@ -1377,6 +1427,8 @@ export type ClientMessage =
   | ReplyMessage
   | AckMessage
   | PinMessage
+  | FilePutMessage
+  | FileGetMessage
   | ReadMessage
   | InboxMessage
   | ThreadMessage

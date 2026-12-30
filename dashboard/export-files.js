@@ -11,6 +11,12 @@ function clock(zone) {
   }
   return clocks.get(zone);
 }
+// As the broker words a file (src/files.ts).
+const sizeText = (n) => (n < 1024 ? n + ' B' : n < 1024 ** 2 ? Math.round(n / 1024) + ' KB' : Math.round(n / 1024 ** 2 * 10) / 10 + ' MB');
+const wordOf = (type) => (type.startsWith('image/') ? 'picture' : type === 'application/pdf' ? 'PDF' : type === 'text/plain' ? 'text' : 'file');
+/** The files of a message by name, type and size; their content is not exported. */
+export const fileList = (files) => files.map((f) => f.name + ' (' + wordOf(f.type) + ', ' + sizeText(f.size) + ')').join(', ');
+
 /** ms since 1970 as that zone's clock shows it, with its distance from UTC: 2026-12-25T10:00:00.000+01:00. */
 export function iso(ms, zone) {
   const p = Object.fromEntries(clock(zone).formatToParts(ms).map((x) => [x.type, x.value]));

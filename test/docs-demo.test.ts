@@ -23,6 +23,7 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const timers: Array<() => void> = [];
 const win: Json = createContext({
   URL,
+  atob,
   console,
   document: { hidden: false },
   setTimeout: (fn: () => void) => timers.push(fn),
@@ -197,6 +198,20 @@ describe('the demo in the docs', () => {
     expect([...fake].sort()).toEqual([...server].sort());
   });
 
+  it('keeps files in the page, with one picture and one text on its messages', async () => {
+    const bytes = new TextEncoder().encode('an invented note');
+    const sent = await (await win.fetch('/api/files?name=a.txt', { method: 'POST', body: bytes })).json();
+    expect(sent.file).toMatchObject({ name: 'a.txt', type: 'text/plain', size: 16 });
+    const { messageId, threadId } = await demo('/api/send', { to: ['reviewer'], body: 'with a file', files: [sent.file.id] });
+    const view = await demo('/api/thread?threadId=' + String(threadId) + '&full=1');
+    expect(view.messages.find((m: Json) => m.id === messageId).files).toEqual([JSON.parse(JSON.stringify(sent.file))]);
+    for (const [id, type] of [[1, 'image/png'], [2, 'text/plain']]) {
+      const got = await win.fetch('/api/files/' + String(id));
+      expect([got.status, (await got.arrayBuffer()).byteLength > 0, type]).toEqual([200, true, type]);
+    }
+    expect((await win.fetch('/api/files/99')).status).toBe(404);
+  });
+
   it('answers a route it does not know like an older broker', async () => {
     expect(await demo('/api/nothing')).toEqual({ error: { code: 'bad_request', message: 'unknown message type: nothing' } });
     await expect(win.fetch('https://example.com/')).rejects.toThrow();
@@ -236,7 +251,9 @@ describe('the demo in the docs', () => {
     ['who', () => '/api/who?n=' + 'a'.repeat(32)],
   ])('answers %s in the shape the server answers', async (name, url) => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
-    const got = await demo(url(await demoIds(), 'team-api', 'load-tester'));
+    // Only the demo's messages carry files; the bus here has none.
+    const got = JSON.parse(JSON.stringify(await demo(url(await demoIds(), 'team-api', 'load-tester')),
+      (k, v: Json) => (k === 'files' && v?.[0]?.size !== undefined ? undefined : v)));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     // Which threads have a title differs from bus to bus; their fields have a case of their own.
@@ -520,7 +537,7 @@ describe('the demo in the docs', () => {
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) };
     const page = (): Json => {
-      const ctx: Json = createContext({ URL, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
+      const ctx: Json = createContext({ URL, atob, console, document: { hidden: false }, sessionStorage: storage, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {} });
       ctx.window = ctx;
       runInContext(source, ctx);
       ctx.murmurTags = win.murmurTags;

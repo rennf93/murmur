@@ -38,6 +38,7 @@ import {
   type Pin,
 } from './protocol.js';
 import { handoff } from './handoff.js';
+import { FILES_A_MESSAGE, fileLine } from './files.js';
 import { tagsIn } from './tags.js';
 import type {
   MapResult,
@@ -417,6 +418,8 @@ export class MurmurCore {
   private readonly hookOverrides = new Map<string, { state: 'busy' | 'idle'; at: number }>();
   // Set by the broker: does the handle have a live mcp or adapter connection.
   hasTools: (handle: string) => boolean = () => false;
+  // Set by the broker, which knows the home: where a file's content is on its machine.
+  filePath: (file: { sha: string; type: string }) => string = String;
   // Set by the broker: is a live mcp or adapter connection open from this
   // host. A session on another machine has no process here to look up, so
   // that connection is its liveness.
@@ -441,6 +444,46 @@ export class MurmurCore {
     this.machineSource = typeof machine === 'function' ? machine : machine === undefined ? thisMachine : () => machine;
     this.seenMachine = this.machineSource();
     this.startedAt = this.nowMs();
+  }
+
+  private withFiles<T extends MessageSummary>(message: T): T {
+    const files = this.store.filesOf(message.id);
+    return files.length === 0 ? message : { ...message, files: files.map(({ id, name, type, size }) => ({ id, name, type, size })) };
+  }
+
+  private summary(row: MessageRow): MessageSummary {
+    return this.withFiles(summaryOf(row));
+  }
+
+  private full(row: MessageRow): MessageFull {
+    return this.withFiles(fullOf(row));
+  }
+
+  // Whether a session runs on another machine than the broker.
+  away(handle: string): boolean {
+    return (this.store.sessionsForHandle(handle).find((s) => s.state !== 'ended')?.hostMachine ?? null) !== null;
+  }
+
+  // The lines a session reads under a message's text, one for each file; '' without any. They count toward no limit.
+  fileLines(messageId: number, away: boolean): string {
+    return this.store.filesOf(messageId)
+      .map((f) => '\n' + fileLine(f, away ? 'run murmur file f' + String(f.id) : this.filePath(f)))
+      .join('');
+  }
+
+  // Before anything is written: a message takes all of its files or none.
+  private checkFiles(sender: string, files: number[] | undefined): void {
+    if (files === undefined) {
+      return;
+    }
+    if (files.length < 1 || files.length > FILES_A_MESSAGE || new Set(files).size !== files.length) {
+      throw new MurmurError('bad_request', 'a message takes 1 to ' + String(FILES_A_MESSAGE) + ' files, each once');
+    }
+    for (const id of files) {
+      if (this.store.fileById(id)?.by !== sender) {
+        throw new MurmurError('unknown_file', 'unknown file: ' + String(id));
+      }
+    }
   }
 
   // The boot id of this broker's machine. A broker that could not read it at
@@ -798,9 +841,11 @@ export class MurmurCore {
       // The body quotes a session's reply: a name or message id in it tags and links nothing, it may repeat, and a new
       // thread takes the sender's one group.
       quoted?: boolean;
+      files?: number[];
     },
   ): { result: SendResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
+    this.checkFiles(sender, arg.files);
     const topic = arg.topic === undefined ? undefined : topicName(arg.topic, arg.threadId);
     if (arg.purpose !== undefined) {
       checkAbout('purpose', arg.purpose, PURPOSE_MAX);
@@ -894,7 +939,7 @@ export class MurmurCore {
     const announced = new Set(tags.everyone ? recipients : []);
     const fullInbox = this.leftOut(recipients, (h) => announced.has(h) || (match === null && direct.has(h)));
     const reached = recipients.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? ''), arg.quoted);
+    this.checkLimits(sender, arg.body, reached.filter((h) => !announced.has(h)), some ? arg.to : recipients, 't' + String(arg.threadId) + (topic ?? '') + String(arg.files ?? ''), arg.quoted);
     this.store.setArchived(reached, null);
     here.back.forEach((h) => this.store.setLeft(at as number, h, null));
     const ts = this.nowMs();
@@ -946,6 +991,7 @@ export class MurmurCore {
       ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
+    this.store.attachFiles(appended.id, arg.files ?? []);
     if (tags.everyone) {
       this.store.dropOlderAnnouncements(threadId, appended.id, reached, ts);
     }
@@ -1225,11 +1271,11 @@ export class MurmurCore {
 
   // One message as one recipient sees it, the same on every delivery path.
   rendered(row: MessageRow, recipient: string, recipients: string[]): Pick<PushTarget, 'message' | 'footer' | 'text'> {
-    const message = fullOf(row);
+    const message = this.full(row);
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody, to, shell, added, group, recipients.length > 1, this.groupsOn(row, recipient) + this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
+    const text = renderDelivery(message, row.deliveredBody + this.fileLines(row.id, this.away(recipient)), to, shell, added, group, recipients.length > 1, this.groupsOn(row, recipient) + this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
@@ -1402,9 +1448,10 @@ export class MurmurCore {
   // it. Everyone else in the thread reads it with the thread view.
   reply(
     sender: string,
-    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[]; dashboard?: boolean },
+    arg: { messageId: number; body: string; verdict?: Verdict; references?: string[]; kind?: MessageKind; via?: string | null; to?: string[]; dashboard?: boolean; files?: number[] },
   ): { result: ReplyResult; pushes: PushTarget[] } {
     this.checkKind(arg.kind);
+    this.checkFiles(sender, arg.files);
     if (arg.verdict !== undefined && !VERDICTS.includes(arg.verdict)) {
       throw new MurmurError('bad_request', 'invalid verdict: ' + arg.verdict);
     }
@@ -1431,7 +1478,7 @@ export class MurmurCore {
     const announced = new Set(tags.everyone ? named : []);
     const fullInbox = this.leftOut(named, (h) => announced.has(h) || meant(h));
     const recipients = named.filter((h) => !fullInbox.includes(h));
-    this.checkLimits(sender, arg.body, recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id));
+    this.checkLimits(sender, arg.body, recipients.filter((h) => !announced.has(h)), asked, 'm' + String(parent.id) + String(arg.files ?? ''));
     this.store.setArchived(recipients, null);
     here.back.forEach((h) => this.store.setLeft(parent.threadId, h, null));
     const mode: DeliveryMode = added.length > 0 || tags.everyone ? 'push' : (parent.mode as DeliveryMode);
@@ -1452,6 +1499,7 @@ export class MurmurCore {
       ownerBy: this.ownerBy(sender, arg.dashboard),
       createdAt: ts,
     });
+    this.store.attachFiles(appended.id, arg.files ?? []);
     if (tags.everyone) {
       this.store.dropOlderAnnouncements(parent.threadId, appended.id, recipients, ts);
     }
@@ -1671,7 +1719,7 @@ export class MurmurCore {
           to: 'delivered',
         });
       }
-      out.push(fullOf(row));
+      out.push(this.full(row));
     }
     return out;
   }
@@ -1703,7 +1751,7 @@ export class MurmurCore {
         if (delivery !== undefined && UNREAD_STATES.includes(delivery.state)) {
           unread += 1;
         }
-        summaries.push(summaryOf(row));
+        summaries.push(this.summary(row));
         if (row.seq > latestSeq) {
           latestSeq = row.seq;
         }
@@ -1823,9 +1871,9 @@ export class MurmurCore {
         throw new MurmurError('bad_request', 'message ' + String(messageId) + ' is not in thread ' + String(threadId));
       }
       // The one asked for comes whole, as its cut says; its replies as they were sent.
-      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...summaryOf(row), body: row.id === messageId ? row.body : row.deliveredBody })) };
+      return { ...this.viewHead(threadId), latestSeq, messages: asked.map((row) => ({ ...this.summary(row), body: row.id === messageId ? row.body : row.deliveredBody })) };
     }
-    const render = full ? fullOf : summaryOf;
+    const render = (row: MessageRow): MessageSummary => (full ? this.full(row) : this.summary(row));
     if (around !== undefined) {
       const r = Math.min(Math.max(Math.trunc(radius), 0), RADIUS_MAX);
       return { ...this.viewHead(threadId), latestSeq, messages: this.store.threadRange(threadId, around - r, around + r).map(render) };
@@ -1844,7 +1892,7 @@ export class MurmurCore {
     const roots = rows.map((row): RootRow => {
       const replies = this.store.conversation(row.id).filter((m) => m.id !== row.id);
       return {
-        ...fullOf(row),
+        ...this.full(row),
         deliveries: this.deliveryStates(row.id),
         replies: replies.length,
         lastReplyAt: replies.at(-1)?.createdAt ?? null,
@@ -1865,7 +1913,7 @@ export class MurmurCore {
     return {
       ...this.viewHead(threadId),
       latestSeq: this.store.threadLatestSeq(threadId)!,
-      messages: this.store.conversation(asked.root).map((row) => ({ ...fullOf(row), deliveries: this.deliveryStates(row.id) })),
+      messages: this.store.conversation(asked.root).map((row) => ({ ...this.full(row), deliveries: this.deliveryStates(row.id) })),
     };
   }
 
@@ -1910,7 +1958,7 @@ export class MurmurCore {
     const hit = ({ message, snippet }: { message: MessageRow; snippet: string }): SearchResult['hits'][number] => {
       const by = query.group === undefined && arg.offset === undefined ? null : this.store.supersededBy(message.id);
       const asked = query.group === undefined ? {} : askedBy(query.group, this.store.threadMeta(message.threadId)!.group);
-      return { ...summaryOf(message), snippet, ...(by === null ? {} : { supersededBy: by }), ...asked };
+      return { ...this.summary(message), snippet, ...(by === null ? {} : { supersededBy: by }), ...asked };
     };
     if (arg.offset !== undefined) {
       const filtered = (kinds?.length ?? 0) > 0 || [arg.sender, arg.group, arg.threadId, arg.sinceMs].some((v) => v !== undefined);
@@ -1984,7 +2032,7 @@ export class MurmurCore {
   // With changedAfter, also the messages rewritten since that change; change is the one to ask from next.
   tail(afterId: number, limit = TAIL_MAX, changedAfter?: number): TailResult {
     const most = Math.min(Math.max(Math.trunc(limit), 1), TAIL_MAX);
-    const shown = ({ message, recipients }: { message: MessageRow; recipients: string[] }) => ({ ...fullOf(message), body: message.deliveredBody, recipients });
+    const shown = ({ message, recipients }: { message: MessageRow; recipients: string[] }) => ({ ...this.full(message), body: message.deliveredBody, recipients });
     const changed = changedAfter === undefined ? [] : this.store.changedAfter(changedAfter, most);
     return {
       messages: this.store.messagesAfter(afterId, most).map(shown),

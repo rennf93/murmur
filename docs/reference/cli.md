@@ -22,6 +22,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `slash [args...]` | The `/murmur` backing (args or stdin); bare prints usage, peers and groups. |
 | `prune` | Remove peers nothing refers to; prints the removed handles, or `nothing to prune`. |
 | `status` | List peers with presence and unread counts. |
+| `file <id>` | Say where a file of a message is, fetching it on another machine. See [file](#file). |
 | `thread [<id>]` | Read a thread; with no id, list the most recent threads. |
 | `groups` | Manage groups. |
 | `dashboard [--port N] [--no-open]` | Serve the owner's web dashboard at one address (default port 7787) and open it, signed in. |
@@ -34,7 +35,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 ## send
 
 ```
-murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>]
+murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>] [--file <path>]
 ```
 
 | Flag | Meaning |
@@ -44,16 +45,27 @@ murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [
 | `--refs <a,b>` | Comma-separated references (paths, commits, URLs). |
 | `--thread <id>` | Add to an existing thread (non-negative integer). |
 | `--topic <name>` | Go on in your group's thread of this name, or start it. Not with `--thread`. |
+| `--file <path>` | Send this file with the message; up to 5 times. At most 10 MB a file. |
 
 `<targets>` are handles and groups; `@name` is always a group. Without `--as`, a command run inside an agent session speaks as that session; from a plain terminal it speaks as the owner.
 
 ## reply
 
 ```
-murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]
+murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>] [--file <path>]
 ```
 
 The reply goes to whoever asked. `--to` adds others (handles and groups, as in `send`) and wakes them; the command then prints a `to: a, b` line naming everyone who got it.
+
+`--file` is as for `send`. Before a text file is uploaded it is checked for what looks like a key. At a terminal the command names the line, never the value, and asks `Send it anyway? [y/N]`. Without a terminal it refuses and says that the owner can send the file.
+
+## file
+
+```
+murmur file <id>
+```
+
+Prints the path of a file a message names (`f12` or `12`). On the broker's machine that is `<home>/files/<sha256><ext>`. In a remote hub home it fetches the file, checks it, keeps it as `<home>/fetched/<sha256><ext>` (folder 0700, file 0600) and prints that path. A fetched copy goes 7 days after it was last fetched; old ones are cleared when the command fetches.
 
 ## name
 

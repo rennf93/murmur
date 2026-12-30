@@ -68,6 +68,15 @@ export interface DeliveryRow {
   latencyMs: number | null;
 }
 
+export interface StoredFile {
+  id: number;
+  sha: string;
+  name: string;
+  type: string;
+  size: number;
+  by: string;
+}
+
 export interface MessageRow {
   id: number;
   threadId: number;
@@ -335,6 +344,23 @@ CREATE TABLE IF NOT EXISTS pins (
   at INTEGER NOT NULL,
   PRIMARY KEY (thread_id, message_id)
 );
+-- One row for each upload; its content is in files/ under its sha.
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sha TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_files (
+  message_id INTEGER NOT NULL,
+  file_id INTEGER NOT NULL,
+  place INTEGER NOT NULL,
+  PRIMARY KEY (message_id, place)
+);
+CREATE INDEX IF NOT EXISTS idx_message_files_file ON message_files (file_id);
 -- The last notification the phone got for a conversation (a thread's first part). topic '': cleared since.
 CREATE TABLE IF NOT EXISTS ntfy_sent (
   conversation INTEGER PRIMARY KEY,
@@ -1152,7 +1178,7 @@ export class Store {
         );
         db.pragma('user_version = 5');
       }
-      // Step 6 is the roots, the channels and the purposes above; 7 the pins and what groups are for.
+      // Step 6 is the roots, the channels and the purposes above; 7 the pins, what groups are for and the files.
       if ((db.pragma('user_version', { simple: true }) as number) < 7) {
         db.pragma('user_version = 7');
       }
@@ -1222,6 +1248,7 @@ export class Store {
       this.stmt('UPDATE OR REPLACE told SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE OR REPLACE about_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE OR REPLACE group_seen SET handle = ? WHERE handle = ?').run(newHandle, oldHandle);
+      this.stmt('UPDATE files SET by = ? WHERE by = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE deliveries SET recipient = ? WHERE recipient = ?').run(newHandle, oldHandle);
       this.stmt('UPDATE messages SET sender = ? WHERE sender = ?').run(newHandle, oldHandle);
@@ -1266,6 +1293,7 @@ export class Store {
         'ON CONFLICT (group_name, handle) DO UPDATE SET at = MAX(at, excluded.at)',
       ).run(into, from);
       this.stmt('DELETE FROM group_seen WHERE handle = ?').run(from);
+      this.stmt('UPDATE files SET by = ? WHERE by = ?').run(into, from);
       // Of two channels the target's stays. The other keeps counting by conversation, so nothing in it is answered by the change.
       this.stmt('UPDATE threads SET general = 1, direct = NULL WHERE direct = ? AND EXISTS (SELECT 1 FROM threads WHERE direct = ?)').run(from, into);
       this.stmt('UPDATE threads SET direct = ? WHERE direct = ?').run(into, from);
@@ -1697,6 +1725,46 @@ export class Store {
     this.stmt(
       'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
     ).run(handle, threadId, at);
+  }
+
+  addFile(file: Omit<StoredFile, 'id'>, at: number): number {
+    const { sha, name, type, size, by } = file;
+    return Number(this.stmt('INSERT INTO files (sha, name, type, size, by, at) VALUES (?, ?, ?, ?, ?, ?)').run(sha, name, type, size, by, at).lastInsertRowid);
+  }
+
+  fileById(id: number): StoredFile | null {
+    return (this.stmt('SELECT id, sha, name, type, size, by FROM files WHERE id = ?').get(id) as StoredFile | undefined) ?? null;
+  }
+
+  // In their order on the message.
+  filesOf(messageId: number): StoredFile[] {
+    return this.stmt('SELECT f.id, f.sha, f.name, f.type, f.size, f.by FROM message_files m JOIN files f ON f.id = m.file_id WHERE m.message_id = ? ORDER BY m.place')
+      .all(messageId) as StoredFile[];
+  }
+
+  attachFiles(messageId: number, fileIds: number[]): void {
+    fileIds.forEach((id, place) => this.stmt('INSERT INTO message_files (message_id, file_id, place) VALUES (?, ?, ?)').run(messageId, id, place));
+  }
+
+  // Whether it stands in a message that can still be read.
+  fileInMessage(fileId: number): boolean {
+    return this.stmt('SELECT 1 FROM message_files f JOIN messages m ON m.id = f.message_id WHERE f.file_id = ? LIMIT 1').get(fileId) !== undefined;
+  }
+
+  hasContent(sha: string): boolean {
+    return this.stmt('SELECT 1 FROM files WHERE sha = ? LIMIT 1').get(sha) !== undefined;
+  }
+
+  // What the contents take, each once.
+  contentBytes(): number {
+    return (this.stmt('SELECT coalesce(sum(size), 0) AS n FROM (SELECT max(size) AS size FROM files GROUP BY sha)').get() as CountRecord).n;
+  }
+
+  // Drops what was uploaded before `before` and never sent; returns the contents no row holds any more.
+  dropUnsentFiles(before: number): Array<{ sha: string; type: string }> {
+    const gone = this.stmt('DELETE FROM files WHERE at < ? AND NOT EXISTS (SELECT 1 FROM message_files m WHERE m.file_id = files.id) RETURNING sha, type')
+      .all(before) as Array<{ sha: string; type: string }>;
+    return gone.filter((f) => !this.hasContent(f.sha));
   }
 
   setPin(threadId: number, messageId: number, on: boolean, at: number): void {

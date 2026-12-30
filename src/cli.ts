@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { Access } from './access.js';
@@ -19,6 +19,7 @@ import { openUrl } from './open.js';
 import { identityMessage, nameMessage, newOwnerHandle } from './cli-identity.js';
 import { currentHost } from './proc.js';
 import { thisMachine } from './machine.js';
+import { FETCHED_MS, FILES_A_MESSAGE, FILE_MAX, clearOld, diskName, downloadFile, filePiece, keepFile, keyInFile, shaOf, sizeText, uploadFile } from './files.js';
 import { HANDLE_RE, HANDOFF_DAYS_MAX, MurmurError, RESERVED_NAMES, recipientsOf } from './protocol.js';
 import type {
   DeliveryMode,
@@ -58,8 +59,8 @@ export interface CliIo {
 type Sink = (s: string) => void;
 
 const SEND_USAGE =
-  'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>]';
-const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>]';
+  'usage: murmur send <targets> <body...> [--as <handle>] [--mode <mode>] [--refs <a,b>] [--thread <id>] [--topic <name>] [--file <path>]...';
+const REPLY_USAGE = 'usage: murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|info|choice] [--refs <a,b>] [--to <a,b>] [--file <path>]...';
 const NAME_USAGE = 'usage: murmur name <handle>   (renames the agent session this runs in)';
 const THREAD_USAGE = 'usage: murmur thread [<id> [--since <n>] [--full] [--message <id>]] (no id lists recent threads) | thread <id> --group <name> | thread <id> --no-group | thread <id> --remove <handle> | thread <id> --add <handle>';
 const GROUPS_USAGE =
@@ -124,6 +125,8 @@ async function dispatch(argv: string[], out: Sink, err: Sink, open: (url: string
       // The child a hook leaves behind, not typed by anybody. It exits itself, so a git that hangs cannot keep it.
       await (await import('./work.js')).runWork(argv[1] ?? '');
       return process.exit(0);
+    case 'file':
+      return cmdFile(argv.slice(1), out, err);
     case 'send':
       return cmdSend(argv.slice(1), out, err, 'session');
     case 'reply':
@@ -166,8 +169,9 @@ function printUsage(err: Sink): void {
     '  serve [--daemon]         start the broker and print the socket path',
     '  mcp                      serve the murmur MCP server over stdio',
     '  hook <event> [--client <cli>]  run one hook (session-start, prompt, stop, session-end, ask, answered)',
-    '  send <targets> <body...> send a message; flags: --as, --mode, --refs, --thread',
-    '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs, --to',
+    '  send <targets> <body...> send a message; flags: --as, --mode, --refs, --thread, --file (up to 5 times)',
+    '  reply <id> <body...>     reply into a thread; flags: --as, --verdict, --refs, --to, --file',
+    '  file <id>                print where the file of a message is (f12); on another machine, fetch it first',
     '  name <handle>            rename the agent session this runs in',
     '  slash [args...]          the /murmur backing, sent as the owner via your session; bare prints peers and groups',
     '  prune                    remove peers with no session, message, group or connection',
@@ -346,7 +350,8 @@ function parseFlags(args: string[], flags: string[], usage: string, name: string
         err('murmur ' + name + ': flag ' + arg + ' needs a value\n' + usage + '\n');
         return null;
       }
-      values.set(arg, value);
+      // --file is given once for each file; a path cannot hold a NUL.
+      values.set(arg, arg === '--file' && values.has(arg) ? values.get(arg)! + '\0' + value : value);
       i += 1;
       continue;
     }
@@ -377,8 +382,86 @@ function validAs(value: string | undefined, err: Sink): string | null | false {
   return value;
 }
 
+type Upload = { path: string; bytes: Buffer };
+
+// Every file read and checked before any is uploaded. Null when one is refused, which err has said.
+async function readFiles(flag: string | undefined, out: Sink, err: Sink): Promise<Upload[] | null> {
+  const paths = flag?.split('\0') ?? [];
+  if (paths.length > FILES_A_MESSAGE) {
+    err('murmur: a message takes 1 to ' + String(FILES_A_MESSAGE) + ' files\n');
+    return null;
+  }
+  const files: Upload[] = [];
+  for (const path of paths) {
+    // Before reading it: a huge file or a pipe is not to be taken into memory.
+    const found = statSync(path);
+    if (!found.isFile() || found.size > FILE_MAX) {
+      err('murmur: ' + path + (found.isFile() ? ': a file is at most ' + sizeText(FILE_MAX) : ' is not a file') + '\n');
+      return null;
+    }
+    const bytes = readFileSync(path);
+    const key = keyInFile(bytes);
+    if (key !== null) {
+      const said = 'murmur: ' + path + ': ' + key;
+      if (process.stdin.isTTY !== true) {
+        err(said + '. Not sent; the owner can send the file.\n');
+        return null;
+      }
+      out(said + '. Send it anyway? [y/N]\n');
+      const lines = asker();
+      const answer = await lines.line();
+      lines.close();
+      if (answer?.toLowerCase() !== 'y') {
+        err('Not sent.\n');
+        return null;
+      }
+    }
+    files.push({ path, bytes });
+  }
+  return files;
+}
+
+// The files field of a send or reply, or nothing.
+async function uploadAll(client: MurmurClient, files: Upload[]): Promise<{ files?: number[] }> {
+  const ids: number[] = [];
+  for (const { path, bytes } of files) {
+    ids.push((await uploadFile(client, basename(path), bytes)).id);
+  }
+  return ids.length === 0 ? {} : { files: ids };
+}
+
+async function cmdFile(args: string[], out: Sink, err: Sink): Promise<number> {
+  const id = /^f?(\d+)$/.exec(args[0] ?? '')?.[1];
+  if (id === undefined || args.length > 1) {
+    err('usage: murmur file <id>   (as a message names it: f12)\n');
+    return 1;
+  }
+  const home = getPaths().home;
+  const client = await connectCli();
+  try {
+    const first = await filePiece(client, Number(id), 0);
+    const name = diskName(first.sha, first.file.type);
+    if (!isRemoteHome(home)) {
+      out(join(home, 'files', name) + '\n');
+      return 0;
+    }
+    const dir = join(home, 'fetched');
+    clearOld(dir, Date.now() - FETCHED_MS, (other) => other !== name);
+    const path = join(dir, name);
+    if (existsSync(path) && shaOf(readFileSync(path)) === first.sha) {
+      utimesSync(path, new Date(), new Date());
+    } else {
+      keepFile(dir, name, await downloadFile(client, first));
+    }
+    out(path + '\n');
+    return 0;
+  } finally {
+    client.close();
+  }
+}
+
 async function cmdSend(args: string[], out: Sink, err: Sink, speaker: Speaker): Promise<number> {
-  const parsed = parseFlags(args, ['--as', '--mode', '--refs', '--thread', '--topic'], SEND_USAGE, 'send', err);
+  const parsed = parseFlags(args, ['--as', '--mode', '--refs', '--thread', '--topic', '--file'], SEND_USAGE, 'send', err);
   if (parsed === null) {
     return 1;
   }
@@ -406,7 +489,11 @@ async function cmdSend(args: string[], out: Sink, err: Sink, speaker: Speaker): 
     err('murmur send: missing body\n' + SEND_USAGE + '\n');
     return 1;
   }
-  return sendAs(identityMessage(asHandle, speaker), targetsArg, body, threadId, parsed.values, out);
+  const files = await readFiles(parsed.values.get('--file'), out, err);
+  if (files === null) {
+    return 1;
+  }
+  return sendAs(identityMessage(asHandle, speaker), targetsArg, body, threadId, parsed.values, out, files);
 }
 
 async function sendAs(
@@ -416,6 +503,7 @@ async function sendAs(
   threadId: number | null,
   flags: Map<string, string>,
   out: Sink,
+  files: Upload[] = [],
 ): Promise<number> {
   const to = splitList(targetsArg);
   const client = await connectCli();
@@ -435,6 +523,7 @@ async function sendAs(
     if (topic !== undefined) {
       msg.topic = topic;
     }
+    Object.assign(msg, await uploadAll(client, files));
     const result = await client.request<SendResult>(msg);
     if (topic !== undefined) {
       await noteDroppedTopic(client, result);
@@ -477,7 +566,7 @@ function printLeftOut(fullInbox: string[] | undefined, out: Sink): void {
 }
 
 async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
-  const parsed = parseFlags(args, ['--as', '--verdict', '--refs', '--to'], REPLY_USAGE, 'reply', err);
+  const parsed = parseFlags(args, ['--as', '--verdict', '--refs', '--to', '--file'], REPLY_USAGE, 'reply', err);
   if (parsed === null) {
     return 1;
   }
@@ -490,6 +579,10 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
   const body = parsed.positionals.slice(1).join(' ');
   if (idArg === undefined || !Number.isInteger(messageId) || messageId < 0 || body.length === 0) {
     err('murmur reply: need a message id and a body\n' + REPLY_USAGE + '\n');
+    return 1;
+  }
+  const files = await readFiles(parsed.values.get('--file'), out, err);
+  if (files === null) {
     return 1;
   }
   const client = await connectCli();
@@ -509,6 +602,7 @@ async function cmdReply(args: string[], out: Sink, err: Sink): Promise<number> {
     if (to !== undefined) {
       msg.to = to;
     }
+    Object.assign(msg, await uploadAll(client, files));
     const result = await client.request<ReplyResult>(msg);
     if (to !== undefined) {
       out('to: ' + recipientsOf(result).join(', ') + '\n');
@@ -1168,7 +1262,10 @@ async function cmdThread(args: string[], out: Sink, err: Sink): Promise<number> 
       return 0;
     }
     // A person reading a thread gets all of it; the newest-50 default is for agents.
-    const msg: Omit<ThreadMessage, 'v' | 'id'> = { type: 'thread', threadId, sinceSeq: sinceSeq ?? -1, full, ...(messageId !== undefined ? { messageId } : {}) };
+    const msg: Omit<ThreadMessage, 'v' | 'id'> = {
+      type: 'thread', threadId, sinceSeq: sinceSeq ?? -1, full, ...(messageId !== undefined ? { messageId } : {}),
+      ...(isRemoteHome(getPaths().home) ? { away: true } : {}),
+    };
     const result = await client.request<ThreadResult>(msg);
     if (result.continues !== undefined) {
       out('goes on from thread ' + String(result.continues) + '\n');

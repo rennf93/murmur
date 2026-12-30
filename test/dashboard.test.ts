@@ -19,6 +19,7 @@ import { WorkFile } from '../src/commits.js';
 import type { LoginService } from '../src/at-login.js';
 import { runCli } from '../src/cli.js';
 import { startDashboard } from '../src/dashboard.js';
+import { shaOf, typeOf } from '../src/files.js';
 import type { Dashboard, DashboardClient, DashboardOptions } from '../src/dashboard.js';
 import { MurmurError } from '../src/protocol.js';
 import { loopbackPort } from './fixtures/port.js';
@@ -1948,5 +1949,98 @@ describe('the Entire routes', () => {
       expect([got.status, code(got)]).toEqual([403, 'only_here']);
     }
     expect(existsSync(setupFile)).toBe(false);
+  });
+});
+
+describe('files', () => {
+  // A broker's file-put and file-get, over what arrived here.
+  const kept: Array<{ name: string; bytes: Buffer }> = [];
+  const broker = (msg: Record<string, unknown>): unknown => {
+    if (msg.type === 'file-put') {
+      const piece = Buffer.from(msg.data as string, 'base64');
+      const at = msg.offset as number;
+      if (msg.name === 'full') throw new MurmurError('bad_request', 'the files are full: 1 GB in all');
+      if (at === 0) kept.push({ name: msg.name as string, bytes: Buffer.alloc(0) });
+      const one = kept.at(-1)!;
+      one.bytes = Buffer.concat([one.bytes, piece]);
+      return one.bytes.length < (msg.size as number) ? { got: one.bytes.length } : { got: one.bytes.length, file: { id: kept.length, name: one.name, type: typeOf(one.bytes), size: one.bytes.length } };
+    }
+    if (msg.type === 'file-get') {
+      const one = kept[(msg.fileId as number) - 1];
+      if (one === undefined) throw new MurmurError(msg.fileId === 8 ? 'bad_request' : 'unknown_file', 'unknown file: ' + String(msg.fileId));
+      return { file: { id: msg.fileId, name: one.name, type: typeOf(one.bytes), size: one.bytes.length }, sha: shaOf(one.bytes), data: one.bytes.toString('base64'), end: true };
+    }
+    return { ok: true };
+  };
+  const BYTES = { 'content-type': 'application/octet-stream' };
+  // call() writes its body as JSON; a file goes raw.
+  const upload = (name: string, bytes: Buffer, headers: Record<string, string> = BYTES, k: string | null = key): Promise<Answer> =>
+    new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: '127.0.0.1', port: dash.port, method: 'POST', path: '/api/files' + (name === '' ? '' : '?name=' + encodeURIComponent(name)), agent: false, headers: { ...headers, ...(k === null ? {} : { authorization: 'Bearer ' + k }) } },
+        (res) => {
+          let text = '';
+          res.on('data', (chunk: Buffer) => {
+            text += chunk.toString('utf8');
+          });
+          res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(text) as Record<string, unknown>, text, headers: res.headers }));
+        },
+      );
+      req.on('error', reject);
+      req.end(bytes);
+    });
+  beforeEach(() => {
+    responder = broker;
+  });
+
+  it('hands an upload on in pieces and shows a picture, everything else as a download', async () => {
+    const png = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(600 * 1024, 1)]);
+    const [first, second] = await Promise.all([upload('plan.png', png), upload('page*.png', Buffer.from('<script>alert(1)</script>'))]);
+    const id = (a: Answer): number => (a.body.file as { id: number }).id;
+    expect(first.body).toEqual({ file: { id: id(first), name: 'plan.png', type: 'image/png', size: png.length } });
+    expect(second.body.file).toMatchObject({ type: 'text/plain' });
+    const shown = await call(dash, 'GET', '/api/files/' + String(id(first)));
+    expect([shown.status, shown.headers['content-type'], shown.headers['content-disposition'], shown.headers['x-content-type-options']])
+      .toEqual([200, 'image/png', undefined, 'nosniff']);
+    const page = await call(dash, 'GET', '/api/files/' + String(id(second)));
+    expect([page.headers['content-type'], page.headers['content-disposition'], page.headers['x-content-type-options'], page.text])
+      .toEqual(['application/octet-stream', "attachment; filename*=UTF-8''page%2A.png", 'nosniff', '<script>alert(1)</script>']);
+    expect(page.headers['content-security-policy']).toContain("default-src 'none'");
+  });
+
+  it('says beside the file that a line looks like a key', async () => {
+    const answer = await upload('env', Buffer.from('pass' + 'word = ' + 'abcd'.repeat(3)));
+    expect(answer.body).toMatchObject({ secret: true, file: { name: 'env' } });
+    expect(answer.text).not.toContain('abcdabcd');
+    // A page that names nothing still gets a file.
+    expect((await upload('', Buffer.from('x'))).body).toMatchObject({ file: { name: '' } });
+  });
+
+  it.each<[string, number, Buffer, Record<string, string>, boolean]>([
+    ['more than 10 MB', 413, Buffer.alloc(10 * 1024 * 1024 + 1), BYTES, true],
+    ['no key', 401, Buffer.from('x'), BYTES, false],
+    ['a type a page of another site can post', 415, Buffer.from('x'), { 'content-type': 'text/plain' }, true],
+    ['a JSON type', 415, Buffer.from('x'), { 'content-type': 'application/json' }, true],
+  ])('refuses an upload with %s', async (_, status, bytes, headers, signed) => {
+    const before = kept.length;
+    expect((await upload('a', bytes, headers, signed ? key : null)).status).toBe(status);
+    expect(kept.length).toBe(before);
+  });
+
+  it('refuses a key that is wrong, an unknown file and passes other refusals on', async () => {
+    expect((await call(dash, 'GET', '/api/files/1', { key: 'wrong' })).status).toBe(401);
+    expect((await call(dash, 'GET', '/api/files/99')).status).toBe(404);
+    expect((await call(dash, 'GET', '/api/files/8')).status).toBe(400);
+  });
+
+  it('passes a refused upload on and takes the next one', async () => {
+    expect((await upload('full', Buffer.from('x'))).status).toBe(400);
+    expect((await upload('next', Buffer.from('x'))).status).toBe(200);
+  });
+
+  it('passes files on with a send and a reply', async () => {
+    await call(dash, 'POST', '/api/send', { body: { to: ['a'], body: 'hi', files: [1] } });
+    await call(dash, 'POST', '/api/reply', { body: { messageId: 1, body: 'hi', files: [2] } });
+    expect(fake.request.mock.calls.map(([m]) => (m as { files: number[] }).files)).toEqual([[1], [2]]);
   });
 });

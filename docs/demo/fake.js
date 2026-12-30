@@ -54,6 +54,7 @@ const threads = new Map();
 let nextMessage = 6100;
 let nextThread = 180;
 const streams = new Set();
+let attaching = null;
 
 const firstLine = (body) => body.split('\n')[0].trim().slice(0, 120);
 const byId = (id) => messages.find((m) => m.id === id);
@@ -74,6 +75,8 @@ function post(threadId, sender, body, to, o = {}) {
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
+    // Set while a send or a reply with files runs (see the files block).
+    ...(sender === OWNER && attaching ? { files: attaching } : {}),
   };
   messages.push(m);
   const meta = threads.get(threadId);
@@ -484,7 +487,7 @@ const summary = (m) => ({
   id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
   references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
   kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.sender === OWNER && !m.notice ? { owner: 'dashboard' } : {}),
-  ...(m.everyone ? { everyone: true } : {}),
+  ...(m.everyone ? { everyone: true } : {}), ...(m.files ? { files: m.files } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
@@ -1535,11 +1538,52 @@ const answer = (statusCode, body) => {
   return { ok: statusCode === 200, status: statusCode, json: async () => JSON.parse(text) };
 };
 
+/* ---------- files ---------- */
+
+// Kept in this page's memory alone: what you add here is gone with the next page.
+const files = new Map();
+function keep(name, bytes) {
+  const starts = (text, at = 0) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+  const type = starts('\x89PNG') ? 'image/png' : starts('\xff\xd8\xff') ? 'image/jpeg' : starts('GIF8') ? 'image/gif' : starts('RIFF') && starts('WEBP', 8) ? 'image/webp'
+    : starts('%PDF-') ? 'application/pdf' : bytes.includes(0) ? 'application/octet-stream' : 'text/plain';
+  const file = { id: files.size + 1, name, type, size: bytes.length };
+  files.set(file.id, { file, bytes });
+  return file;
+}
+const bytesOf = (binary) => Uint8Array.from(binary, (c) => c.charCodeAt(0));
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAR0lEQVR42mN49vorVuSWdwIrorV6hlEHjTpo1EEjzkEDZTEu9aMOGnXQqINGnoNGS+pRB406aNRBo+2h0apj1EGjDhrhDgIAh8nGtfUa9FEAAAAASUVORK5CYII=';
+messages.find((m) => m.body.startsWith('New screenshots')).files = [keep('settings.png', bytesOf(atob(PNG)))];
+messages.find((m) => m.body.startsWith('Quota headers on every')).files = [keep('headers.txt', bytesOf('RateLimit-Limit: 60\nRateLimit-Remaining: 12\nRateLimit-Reset: 30\n'))];
+
+async function fileRoute(url, o) {
+  if (o.method === 'POST') {
+    const bytes = new Uint8Array(o.body.arrayBuffer ? await o.body.arrayBuffer() : o.body);
+    return answer(200, { file: keep(url.searchParams.get('name') || 'file', bytes) });
+  }
+  const found = files.get(Number(url.pathname.split('/').pop()));
+  if (!found) return answer(404, { error: { code: 'unknown_file', message: 'unknown file' } });
+  return { ok: true, status: 200, arrayBuffer: async () => found.bytes.slice().buffer, blob: async () => new Blob([found.bytes], { type: found.file.type }) };
+}
+ROUTES['POST /api/files'] = fileRoute;
+for (const path of ['POST /api/send', 'POST /api/reply']) {
+  const plain = ROUTES[path];
+  ROUTES[path] = (q, b) => {
+    attaching = b.files ? b.files.map((id) => files.get(id).file) : null;
+    try {
+      return plain(q, b);
+    } finally {
+      attaching = null;
+    }
+  };
+}
+
 window.fetch = async (path, o = {}) => {
   const url = new URL(path, 'http://demo.invalid');
   // The page asks below its own folder.
   url.pathname = url.pathname.slice(Math.max(0, url.pathname.indexOf('/api/')));
   if (url.host !== 'demo.invalid' || !url.pathname.startsWith('/api/')) throw new TypeError('the demo sends nothing');
+  // Bytes go in and out, not JSON.
+  if (url.pathname.startsWith('/api/files')) return fileRoute(url, o);
   const route = ROUTES[(o.method || 'GET') + ' ' + url.pathname];
   try {
     // Like a broker that is older than the page, which then says so.

@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -58,6 +58,9 @@ import type {
   ThreadResult,
   WaitResult,
   PinsResult,
+  FileGetResult,
+  FilePutResult,
+  FileInfo,
 } from '../src/protocol.js';
 import { AssistantFile } from '../src/assistant.js';
 import { WorkFile } from '../src/commits.js';
@@ -66,6 +69,7 @@ import type { Models } from '../src/models.js';
 import { NtfyFile } from '../src/ntfy.js';
 import { Store } from '../src/store.js';
 import { fillThread } from './fixtures/full.js';
+import { FILE_MAX, FILE_PIECE, downloadFile, filePiece, shaOf, uploadFile } from '../src/files.js';
 import { usageRows } from './fixtures/usage.js';
 
 // Broker tests boot a real Broker on a temp MURMUR_HOME with a real Store and
@@ -6015,5 +6019,163 @@ describe('the handoff of a full thread, over the wire', () => {
       (await req<ThreadResult>(who.client, { type: 'thread', threadId: id, sinceSeq, full: false })).handoff;
     expect([await read(ann, null), await read(ann, -1), await read(owner, null)]).toEqual([undefined, 'Handoff of t1', 'Handoff of t1']);
     expect(stack.store.knowsHandoff('ann', id, 0)).toBe(true);
+  });
+});
+
+describe('files', () => {
+  const bytesOf = (length: number): Buffer => Buffer.from(Array.from({ length }, (_, i) => i % 251));
+  const PNG = Buffer.from('\x89PNG\r\n\x1a\ninvented', 'latin1');
+  const NOTE = Buffer.from('a short note');
+  const pathOf = (stack: Stack, bytes: Buffer, ending: string): string => join(stack.home, 'files', shaOf(bytes) + ending);
+  const put = (peer: Peer, msg: Record<string, unknown>): Promise<FilePutResult> =>
+    req<FilePutResult>(peer.client, { type: 'file-put', name: 'n.txt', size: 4, offset: 0, data: Buffer.from('abcd').toString('base64'), ...msg });
+  const get = (peer: Peer, fileId: number, offset = 0): Promise<FileGetResult> => req<FileGetResult>(peer.client, { type: 'file-get', fileId, offset });
+  const send = (peer: Peer, to: string[], files: number[] | undefined, body = 'see this'): Promise<SendResult> =>
+    req<SendResult>(peer.client, { type: 'send', threadId: null, to, body, newThread: true, ...(files === undefined ? {} : { files }) });
+  const attached = (stack: Stack): number => {
+    const raw = new Database(stack.paths.dbPath, { readonly: true });
+    const { n } = raw.prepare('SELECT count(*) AS n FROM message_files').get() as { n: number };
+    raw.close();
+    return n;
+  };
+  const bodyIn = async (peer: Peer, threadId: number): Promise<string> =>
+    (await req<ThreadResult>(peer.client, { type: 'thread', threadId, sinceSeq: -1, full: true })).messages[0]!.body as string;
+
+  it.each<[string, number]>([['of three pieces', FILE_PIECE * 2 + 5], ['that ends with a full piece', FILE_PIECE * 2]])('takes a file %s and gives it back whole', async (_, length) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const bytes = bytesOf(length);
+    const file = await uploadFile(alpha.client, '../up/a\nb.bin', bytes);
+    expect(file).toEqual({ id: 1, name: 'ab.bin', type: 'application/octet-stream', size: length });
+    await send(alpha, ['bob'], [file.id]);
+    const first = await get(bob, file.id);
+    expect(shaOf(await downloadFile(bob.client, first))).toBe(shaOf(bytes));
+    expect(await filePiece(bob.client, file.id, length)).toMatchObject({ data: '', end: true, sha: shaOf(bytes) });
+    expect([statSync(join(stack.home, 'files')).mode & 0o777, statSync(pathOf(stack, bytes, '')).mode & 0o777]).toEqual([0o700, 0o600]);
+    // The same content again is one file on disk and a second row.
+    expect((await uploadFile(alpha.client, 'again', bytes)).id).toBe(2);
+    expect(readdirSync(join(stack.home, 'files'))).toEqual([shaOf(bytes)]);
+  });
+
+  it('shows each session one line for a file, where it runs, and others the field alone', async () => {
+    const stack = await buildStack();
+    const owner = await connectOwner(stack);
+    const alpha = await connectAdapter(stack, 'alpha', 5801);
+    const bob = await connectAdapter(stack, 'bob', 5802);
+    const far = await connectAdapter(stack, 'far', 5803, { host: { ...hostRef(stack, 5803), machine: '0a000000-0000-4000-8000-00000000000f' } });
+    const plan = await uploadFile(alpha.client, 'plan.png', PNG);
+    const note = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const sent = await send(alpha, ['bob', 'far'], [plan.id, note.id]);
+    const here = 'see this\n[file f1 "plan.png", picture, 16 B: ' + pathOf(stack, PNG, '.png') + ']\n[file f2 "note.txt", text, 12 B: ' + pathOf(stack, NOTE, '.txt') + ']';
+    const away = 'see this\n[file f1 "plan.png", picture, 16 B: run murmur file f1]\n[file f2 "note.txt", text, 12 B: run murmur file f2]';
+    expect(pushesOf(bob)[0]!.payload.text).toContain(']\n' + here + '\n(answer only');
+    expect(pushesOf(far)[0]!.payload.text).toContain(']\n' + away + '\n(answer only');
+    expect(pushesOf(bob)[0]!.payload.message).toMatchObject({ body: 'see this', files: [plan, note] });
+    expect(await bodyIn(bob, sent.threadId)).toBe(here);
+    expect(await bodyIn(far, sent.threadId)).toBe(away);
+    expect(await bodyIn(owner, sent.threadId)).toBe('see this');
+    expect((await req<ReadResult>(bob.client, { type: 'read', ids: [sent.messageId] })).messages[0]).toMatchObject({ body: here, files: [plan, note] });
+    expect((await req<InboxResult>(far.client, { type: 'inbox', unreadOnly: false })).threads[0]!.messages[0]!.files).toEqual([plan, note]);
+    // A reply held for a wait, and a connection that reads without registering.
+    const wait = req<WaitResult>(alpha.client, { type: 'wait', threadId: sent.threadId, until: 'any_replied', timeoutMs: 5000 });
+    await yieldTurn();
+    const back = await uploadFile(bob.client, 'back.txt', NOTE);
+    await req<ReplyResult>(bob.client, { type: 'reply', messageId: sent.messageId, body: 'done', files: [back.id] });
+    const [reply] = (await wait).replies;
+    expect(reply).toMatchObject({ body: 'done\n[file f3 "back.txt", text, 12 B: ' + pathOf(stack, NOTE, '.txt') + ']', files: [back] });
+    // The owner reads on a page, which draws the files itself.
+    const ruled = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['bob'], body: 'a ruling' });
+    const answered = req<WaitResult>(owner.client, { type: 'wait', threadId: ruled.threadId, until: 'any_replied', timeoutMs: 5000 });
+    await yieldTurn();
+    const theirs = await uploadFile(bob.client, 'b.txt', NOTE);
+    await req<ReplyResult>(bob.client, { type: 'reply', messageId: ruled.messageId, body: 'ok', files: [theirs.id] });
+    expect((await answered).replies[0]).toMatchObject({ body: 'ok', files: [theirs] });
+    const bare = await connectPeer(stack);
+    expect(await bodyIn(bare, sent.threadId)).toBe(here);
+    const remote = await req<ThreadResult>(bare.client, { type: 'thread', threadId: sent.threadId, sinceSeq: -1, full: true, away: true });
+    expect(remote.messages[0]!.body).toBe(away);
+    // Without files a message reads as it did, and has no field.
+    const plain = await send(alpha, ['bob'], undefined, 'no file');
+    const [shown] = (await req<ThreadResult>(bob.client, { type: 'thread', threadId: plain.threadId, sinceSeq: -1, full: true })).messages;
+    expect([shown!.body, 'files' in shown!]).toEqual(['no file', false]);
+  });
+
+  it.each<[Record<string, unknown>, string]>([
+    [{ size: 0 }, 'an empty file is refused'],
+    [{ size: FILE_MAX + 1 }, 'a file is at most 10 MB'],
+    [{ size: 4.5 }, 'size must be a whole number of bytes'],
+    [{ size: -1 }, 'size must be a whole number of bytes'],
+    [{ offset: 2 }, 'offset must be 0, what has arrived'],
+    [{ size: 3 }, 'more bytes than the size said'],
+  ])('refuses the upload %j', async (msg, message) => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await expect(put(alpha, msg)).rejects.toMatchObject({ code: 'bad_request', message });
+    expect(existsSync(join(stack.home, 'files'))).toBe(false);
+  });
+
+  it('keeps one unfinished upload for a connection, from the offset that has arrived', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const other = await connectPeer(stack, { handle: 'bob' });
+    expect(await put(alpha, { size: 8 })).toEqual({ got: 4 });
+    await expect(put(alpha, { size: 8, offset: 6 })).rejects.toMatchObject({ message: 'offset must be 4, what has arrived' });
+    await expect(put(other, { size: 8, offset: 4 })).rejects.toMatchObject({ message: 'offset must be 0, what has arrived' });
+    expect(await put(alpha, { size: 8 })).toEqual({ got: 4 });
+    expect((await put(alpha, { size: 8, offset: 4 })).file).toMatchObject({ size: 8 });
+  });
+
+  it('takes no more than all files may take, each content counted once', async () => {
+    const stack = await buildStack(undefined, { fileTotalMax: 20 });
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await uploadFile(alpha.client, 'note.txt', NOTE);
+    await uploadFile(alpha.client, 'copy.txt', NOTE);
+    await expect(uploadFile(alpha.client, 'plan.png', PNG)).rejects.toMatchObject({ code: 'bad_request', message: 'the files are full: 20 B in all' });
+  });
+
+  it('gives an unsent file to who uploaded it alone, and sends all files of a message or none', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    const bob = await connectPeer(stack, { handle: 'bob' });
+    const file = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const mine = await uploadFile(bob.client, 'mine.txt', NOTE);
+    expect((await get(alpha, file.id)).file).toEqual(file);
+    await expect(get(bob, file.id)).rejects.toMatchObject({ code: 'unknown_file', message: 'unknown file: 1' });
+    await expect(get(bob, 99)).rejects.toMatchObject({ code: 'unknown_file', message: 'unknown file: 99' });
+    await expect(send(bob, ['alpha'], [mine.id, file.id])).rejects.toMatchObject({ code: 'unknown_file' });
+    await expect(send(bob, ['alpha'], [mine.id, 99])).rejects.toMatchObject({ code: 'unknown_file' });
+    for (const files of [[], [mine.id, mine.id], [1, 2, 3, 4, 5, 6]]) {
+      await expect(send(bob, ['alpha'], files)).rejects.toMatchObject({ code: 'bad_request', message: 'a message takes 1 to 5 files, each once' });
+    }
+    const ask = await send(alpha, ['bob'], undefined, 'ask');
+    await expect(req(bob.client, { type: 'reply', messageId: ask.messageId, body: 'x', files: [file.id] })).rejects.toMatchObject({ code: 'unknown_file' });
+    expect(attached(stack)).toBe(0);
+    await send(alpha, ['bob'], [file.id]);
+    await expect(get(bob, file.id, -1)).rejects.toMatchObject({ code: 'bad_request', message: 'offset must be 0 to 12' });
+    await expect(get(bob, file.id, 13)).rejects.toMatchObject({ code: 'bad_request' });
+    await expect(get(bob, file.id, 0.5)).rejects.toMatchObject({ code: 'bad_request' });
+  });
+
+  it('clears after a day only what was never sent, content with its last row, and a temporary file left behind', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const kept = await uploadFile(alpha.client, 'kept.txt', NOTE);
+    await uploadFile(alpha.client, 'same.txt', NOTE);
+    const lost = await uploadFile(alpha.client, 'lost.png', PNG);
+    const gone = Buffer.from('gone from the disk already');
+    await uploadFile(alpha.client, 'gone.txt', gone);
+    rmSync(pathOf(stack, gone, '.txt'));
+    await send(alpha, ['bob'], [kept.id]);
+    const aside = pathOf(stack, PNG, '.png') + '.ab.tmp';
+    writeFileSync(aside, 'half');
+    utimesSync(aside, new Date(0), new Date(0));
+    vi.advanceTimersByTime(23 * 60 * 60_000);
+    expect(stack.store.fileById(lost.id)).not.toBeNull();
+    vi.advanceTimersByTime(2 * 60 * 60_000);
+    expect([kept.id, 2, lost.id, 4].map((id) => stack.store.fileById(id) !== null)).toEqual([true, false, false, false]);
+    expect(readdirSync(join(stack.home, 'files'))).toEqual([shaOf(NOTE) + '.txt']);
   });
 });

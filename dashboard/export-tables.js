@@ -1,5 +1,6 @@
 /* The tables and charts of an export, made from the broker's answers. No DOM: the dashboard and `murmur export` use it. */
 import { dayRows, daysSvg, partsSvg } from './export-charts.js';
+import { fileList } from './export-files.js';
 import { givenName } from './thread-name.js';
 import { headline, rowsOf, sum, tokens, usageSums, ways } from './usage-ways.js';
 
@@ -146,6 +147,7 @@ export function hitsSheet(ctx, hits, text, note) {
     ['Message', 'id', (m) => m.id], ['Thread', 'id', (m) => m.threadId], ['Time', 'time', (m) => m.createdAt],
     ['From', 'text', (m) => m.sender], ['Kind', 'text', (m) => m.kind], ['Verdict', 'text', (m) => m.verdict],
     ['References', 'text', (m) => m.references.join(', ')], ['Replaced by', 'text', replacedBy], ['Text', 'text', text],
+    ...(hits.some((m) => m.files) ? [['Files', 'text', (m) => m.files && fileList(m.files)]] : []),
   ], note);
 }
 

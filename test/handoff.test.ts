@@ -471,3 +471,12 @@ describe('what the session itself wrote, and what a short reply answers', () => 
     expect(ask({}).owner.items[0]).not.toHaveProperty('re');
   });
 });
+
+describe('the files of a message', () => {
+  it('are named with type and size, never read', () => {
+    const id = say(thread(), 'renn', { to: ['anna'], body: 'see them' });
+    const file = (name: string, type: string): number => store.addFile({ sha: name, name, type, size: 2048, by: 'renn' }, NOW);
+    store.attachFiles(id, [file('plan.png', 'image/png'), file(KEY, 'application/pdf')]);
+    expect(ask({ session: 'anna' }).owner.items[0]!.text).toBe('see them (files: plan.png, picture, 2 KB; [hidden], PDF, 2 KB)');
+  });
+});

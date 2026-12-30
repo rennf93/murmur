@@ -165,3 +165,14 @@ describe('the charts in a dark HTML file', () => {
     expect(dark).toContain('.c-' + name + '{fill:#');
   });
 });
+
+describe('the files of a message in an export', () => {
+  const files = [
+    { id: 1, name: '<b>.png', type: 'image/png', size: 2048 }, { id: 2, name: 'a.pdf', type: 'application/pdf', size: 12 },
+    { id: 3, name: 'n.txt', type: 'text/plain', size: 3 * 1024 * 1024 }, { id: 4, name: 'z', type: 'application/zip', size: 1 },
+  ];
+
+  it('are named with type and size', () => {
+    expect(page([talk([message(1, 'a', { files })])])).toContain('Files: &lt;b&gt;.png (picture, 2 KB), a.pdf (PDF, 12 B), n.txt (text, 3 MB), z (file, 1 B)');
+  });
+});

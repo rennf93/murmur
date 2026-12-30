@@ -44,6 +44,39 @@ export function secret(said: string): boolean {
     /\d/.test(m[0]) && /[A-Za-z]/.test(m[0]) && NEAR.test(text.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60)));
 }
 
+// Lines looked at together when the one is searched for, and how many before them count too.
+const WINDOW = 500;
+const BEFORE = 3;
+
+// Which line of a long text looks like one, without the line itself. Block by block, then by halving, so that
+// what spans lines counts too and a long text is read only about twice.
+export function keyIn(text: string): string | null {
+  if (!secret(text)) {
+    return null;
+  }
+  const lines = text.split('\n');
+  let from = 0;
+  let found = lines.length;
+  for (let start = 0; start < lines.length; start += WINDOW) {
+    const begin = Math.max(0, start - BEFORE);
+    if (secret(lines.slice(begin, start + WINDOW).join('\n'))) {
+      from = begin;
+      found = Math.min(lines.length, start + WINDOW);
+      break;
+    }
+  }
+  let clean = from;
+  while (found - clean > 1) {
+    const middle = (clean + found) >> 1;
+    if (secret(lines.slice(from, middle).join('\n'))) {
+      found = middle;
+    } else {
+      clean = middle;
+    }
+  }
+  return 'line ' + String(found) + ' looks like ' + (lines[found - 1]!.includes('PRIVATE KEY') ? 'a private key' : 'a key, token or password');
+}
+
 const BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
 const END = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/;
 // A line that stops where its value would come.

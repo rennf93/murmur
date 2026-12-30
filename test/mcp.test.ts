@@ -928,7 +928,8 @@ describe('runMcpServer', () => {
     vi.advanceTimersByTime(60_000);
     await counted(2022);
     await up.stop();
-    expect(vi.getTimerCount()).toBe(0);
+    // The one left is the broker's hourly clearing of files.
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   it('does not wait for a reconnect attempt that hangs when told to stop', async () => {

@@ -1,6 +1,6 @@
 import { MAX_BODY_CHARS } from '../src/protocol.js';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -2707,5 +2707,106 @@ else process.stdout.write(require('child_process').execFileSync(${JSON.stringify
       await hook(event, client);
       expect(existsSync(noteFile())).toBe(false);
     });
+  });
+});
+
+describe('files', () => {
+  // Invented, put together from two parts: a scanner reads this repository.
+  const KEY_TEXT = 'name\npass' + 'word = ' + 'abcd'.repeat(3) + '\n';
+  let dir = '';
+  const made = (name: string, content: string | Buffer): string => {
+    writeFileSync(join(dir, name), content);
+    return join(dir, name);
+  };
+  const run = async (argv: string[], answer?: string): Promise<{ code: number; out: string; err: string }> => {
+    const cap = capture();
+    // A session of its own, so the owner's send rate is left alone.
+    if (argv[0] === 'send' || argv[0] === 'reply') argv = [...argv, '--as', 'filer'];
+    const code = answer === undefined ? await runCli(argv, cap.io) : await withStdin(answer, () => {
+      Object.defineProperty(process.stdin, 'isTTY', { value: true });
+      return runCli(argv, cap.io);
+    });
+    return { code, out: cap.out.join(''), err: cap.err.join('') };
+  };
+  const sentId = (out: string): number => Number(/^message (\d+)/m.exec(out)![1]);
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'murmur-cli-files-'));
+    await connectPeer('pia');
+    await connectPeer('filer');
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('sends and replies with files, and names where each is', async () => {
+    const png = made('plan.png', Buffer.from('\x89PNG\r\n\x1a\ninvented', 'latin1'));
+    const note = made('note.txt', 'a short note');
+    const sent = await run(['send', 'pia', 'see', '--file', png, '--file', note]);
+    expect([sent.code, sent.err]).toEqual([0, '']);
+    const files = store.filesOf(sentId(sent.out));
+    expect(files.map((f) => f.name)).toEqual(['plan.png', 'note.txt']);
+    const back = await run(['reply', String(sentId(sent.out)), 'done', '--file', note]);
+    expect(store.filesOf(sentId(back.out))).toHaveLength(1);
+    const [first] = files;
+    const path = join(home, 'files', first!.sha + '.png');
+    expect((await run(['file', 'f' + String(first!.id)])).out).toBe(path + '\n');
+    const thread = String(store.messageById(sentId(sent.out))!.threadId);
+    expect((await run(['thread', thread, '--full'])).out).toContain('see\n[file f' + String(first!.id) + ' "plan.png", picture, 16 B: ' + path + ']\n');
+    expect((await run(['file', '999'])).err).toBe('unknown file: 999\n');
+    for (const argv of [['file'], ['file', 'x'], ['file', '1', '2']]) {
+      expect((await run(argv)).err).toContain('usage: murmur file <id>');
+    }
+  });
+
+  it('fetches on another machine, keeps the copy a week past the last fetch and checks it', async () => {
+    const bytes = Buffer.alloc(600 * 1024, 0);
+    const sent = await run(['send', 'pia', 'big', '--file', made('big.bin', bytes)]);
+    const [file] = store.filesOf(sentId(sent.out));
+    const fetched = join(home, 'fetched');
+    const marker = join(home, 'remote');
+    writeFileSync(marker, '');
+    try {
+      const path = join(fetched, file!.sha);
+      const fetch = async (): Promise<string> => (await run(['file', String(file!.id)])).out;
+      expect(await fetch()).toBe(path + '\n');
+      expect([readFileSync(path).equals(bytes), statSync(fetched).mode & 0o777, statSync(path).mode & 0o777]).toEqual([true, 0o700, 0o600]);
+      const stale = made('stale', 'x');
+      const old = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+      const other = join(fetched, 'other');
+      renameSync(stale, other);
+      utimesSync(other, old, old);
+      utimesSync(path, old, old);
+      expect(await fetch()).toBe(path + '\n');
+      expect([existsSync(other), statSync(path).mtimeMs > old.getTime() + 60_000]).toEqual([false, true]);
+      writeFileSync(path, 'changed');
+      expect(await fetch()).toBe(path + '\n');
+      expect(readFileSync(path).equals(bytes)).toBe(true);
+      const thread = String(store.messageById(sentId(sent.out))!.threadId);
+      expect((await run(['thread', thread, '--full'])).out).toContain(': run murmur file f' + String(file!.id) + ']');
+    } finally {
+      rmSync(marker);
+    }
+  });
+
+  it.each<[string, () => string[], string]>([
+    ['six files', () => Array.from({ length: 6 }, () => made('a', 'a')), 'a message takes 1 to 5 files'],
+    ['a folder', () => [dir], 'is not a file'],
+    ['a file over 10 MB', () => [made('huge', Buffer.alloc(10 * 1024 * 1024 + 1))], 'a file is at most 10 MB'],
+    ['an empty file', () => [made('empty', '')], 'an empty file is refused'],
+    ['a key, without a terminal', () => [made('env', KEY_TEXT)], 'line 2 looks like a key, token or password. Not sent; the owner can send the file.'],
+  ])('refuses %s', async (_, paths, said) => {
+    const before = store.newestMessageId();
+    const got = await run(['send', 'pia', 'no', ...paths().flatMap((p) => ['--file', p])]);
+    expect([got.code, got.err.includes(said), got.err.includes('abcdabcd'), store.newestMessageId()]).toEqual([1, true, false, before]);
+  });
+
+  it('asks at a terminal before it sends what looks like a key', async () => {
+    const path = made('env', KEY_TEXT);
+    const no = await run(['send', 'pia', 'key', '--file', path], '\n');
+    expect([no.code, no.err]).toEqual([1, 'Not sent.\n']);
+    expect((await run(['reply', '1', 'key', '--file', path], '')).code).toBe(1);
+    const yes = await run(['send', 'pia', 'key', '--file', path], 'y\n');
+    expect(yes.code).toBe(0);
+    expect(yes.out).toContain('line 2 looks like a key, token or password. Send it anyway? [y/N]\n');
+    expect(yes.out).not.toContain('abcdabcd');
+    expect(store.filesOf(sentId(yes.out))).toHaveLength(1);
   });
 });

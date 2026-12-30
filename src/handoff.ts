@@ -1,5 +1,6 @@
 // The broker's side of a handoff: what a fresh session needs to go on where another stopped. Read only, and nothing only the owner may read.
 
+import { sizeText, wordOf } from './files.js';
 import { hostname } from 'node:os';
 import { askOf } from './hooks.js';
 import { clean, cleanLines } from './models.js';
@@ -64,7 +65,13 @@ const keepOldest = <T>(all: T[]): T[] => (all.length > HANDOFF_ITEMS ? [...all.s
 
 function line(store: Store, id: number, max?: number, tidy?: typeof clean): HandoffLine {
   const m = store.messageById(id)!;
-  return { id, threadId: m.threadId, from: m.sender, kind: m.kind as MessageKind | null, at: m.createdAt, ...short(m.body, max, tidy) };
+  const said = short(m.body, max, tidy);
+  // Name, type and size of its files, never their content.
+  const files = store.filesOf(id).map((f) => clean(f.name) + ', ' + wordOf(f.type) + ', ' + sizeText(f.size));
+  if (files.length > 0) {
+    said.text += ' (files: ' + files.join('; ') + ')';
+  }
+  return { id, threadId: m.threadId, from: m.sender, kind: m.kind as MessageKind | null, at: m.createdAt, ...said };
 }
 
 function ownerLine(store: Store, id: number): HandoffLine {

@@ -1330,11 +1330,18 @@ describe('what a group is for', () => {
   it('opens an older database without the columns and tables', () => {
     store.close();
     const old = new Database(dbPath);
-    old.exec('DROP TABLE pins; DROP TABLE group_seen; ALTER TABLE groups DROP COLUMN description; ALTER TABLE groups DROP COLUMN note; ALTER TABLE groups DROP COLUMN about_at; PRAGMA user_version = 6');
+    old.exec('DROP TABLE files; DROP TABLE message_files; DROP TABLE pins; DROP TABLE group_seen; ALTER TABLE groups DROP COLUMN description; ALTER TABLE groups DROP COLUMN note; ALTER TABLE groups DROP COLUMN about_at; PRAGMA user_version = 6');
     old.close();
     store = Store.open(dbPath);
     setUp();
     expect(store.listGroups()).toEqual([{ name: 'crew', createdAt: 1, threadId: null, description: 'ship', note: 'soon', aboutAt: 5, members: [] }]);
+    const file = { sha: 'ab', name: 'a.txt', type: 'text/plain', size: 1, by: 'bob' };
+    const id = store.addFile(file, 1);
+    store.renamePeer('bob', 'boss');
+    expect(store.fileById(id)).toEqual({ id, ...file, by: 'boss' });
+    store.upsertPeer('alpha', null, null, false, 1);
+    store.mergePeer('boss', 'alpha');
+    expect(store.fileById(id)!.by).toBe('alpha');
   });
 
   it('keeps all of it over a rename of the group and drops all of it with the group', () => {
