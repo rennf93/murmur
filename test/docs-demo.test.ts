@@ -113,6 +113,7 @@ beforeAll(async () => {
   // In the inboxes too: a group and a reference.
   await ask(owner, { type: 'groups', action: 'create', name: 'ops', members: ['loader', me] });
   await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Check the queue', references: ['docs/queue.md'] });
+  await ask(lead, { type: 'send', threadId: null, to: ['@ops'], body: 'Drain the queue', kind: 'action', newThread: true, references: ['docs/queue.md'] });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' });
   await ask(owner, { type: 'send', threadId: null, to: ['lead'], body: 'twice' }).catch(() => {});
   const long = await ask(lead, { type: 'send', threadId: null, to: ['checker'], body: 'Load run' });

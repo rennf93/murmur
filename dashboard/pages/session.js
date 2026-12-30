@@ -168,7 +168,8 @@ function paintWaiting(p) {
     if (!waiting) return [full, skRow(), skRow()];
     if (waiting.old) return h('p', { class: 'panel-b note-l', text: OLD });
     if (waiting.error) return [full, h('p', { class: 'panel-b muted', text: waiting.error })];
-    if (!rows.length) return [full, none('Nothing waits for its answer.' + (p.unread > 0 ? ' ' + plural(p.unread, 'message', 'messages') + ' it has not marked as read.' : ''))];
+    if (!rows.length) return [full, none('Nothing waits for its answer.'
+      + (p.unread > 0 ? ' ' + plural(p.unread, 'message', 'messages') + ' it has not marked as read.' : ''))];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { text: m.firstLine || '(no text)' }),
         h('small', null, nameLink(m.sender), ', ', timeEl(m.createdAt))),
