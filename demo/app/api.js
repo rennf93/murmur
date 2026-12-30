@@ -14,8 +14,9 @@ export async function api(path, opts = {}) {
   try {
     res = await fetch(ROOT + path.slice(1), {
       method: opts.method || 'GET',
-      headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {}),
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      headers: Object.assign(opts.open ? {} : { Authorization: 'Bearer ' + used }, opts.body ? { 'Content-Type': 'application/json' } : {},
+        opts.raw ? { 'Content-Type': 'application/octet-stream' } : {}),
+      body: opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined),
       cache: 'no-store',
       keepalive: !!opts.keepalive,
       signal: opts.signal,
@@ -27,6 +28,7 @@ export async function api(path, opts = {}) {
     throw new ApiError(0, 'network', 'Cannot reach the dashboard server.');
   }
   if (res.status === 401 && !opts.open) { lostKey(used); throw new ApiError(401, 'unauthorized', 'This browser is signed out.'); }
+  if (opts.bytes && res.ok) return res.arrayBuffer();
   let data = null;
   try { data = await res.json(); } catch (_) { /* empty body */ }
   // Stopped while the answer came in: half of it must not pass for an empty one.

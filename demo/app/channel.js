@@ -6,13 +6,11 @@ import { plural } from './format.js';
 import { threadUpdate } from './store.js';
 import { closeWin, win } from './new-group.js';
 import { renderBody } from './body.js';
-
-const PURPOSE = 160;
-const NOTE = 500;
+import { LINE, NOTE } from './rows.js';
 
 /** Both fields in one window: saving an empty one clears it. */
 export function editAbout(t) {
-  const purpose = h('input', { id: 'ab-purpose', type: 'text', maxlength: String(PURPOSE), autocomplete: 'off', value: t.purpose || '' });
+  const purpose = h('input', { id: 'ab-purpose', type: 'text', maxlength: String(LINE), autocomplete: 'off', value: t.purpose || '' });
   const note = h('textarea', { id: 'ab-note', maxlength: String(NOTE), rows: '5' });
   note.value = t.note || '';
   const err = h('p', { class: 'err', role: 'alert' });

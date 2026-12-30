@@ -12,7 +12,7 @@ import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef, refTip } from './jump.js';
-import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { avatar, groupBadge, groupItem, groupTip, personItem, plusBtn, plusId, stack } from './people.js';
 import { detailsSeen, listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
 import {
@@ -26,6 +26,10 @@ import { commitsFold } from './commits.js';
 import { openHandoff } from './handoff-window.js';
 import { channelName } from './list-rows.js';
 import { aboutLines, editAbout } from './channel.js';
+import { canPin, pinThread, threadPinned } from './pins.js';
+import { SHOWN, saveFile, showPicture } from './attached.js';
+import { toWaiting } from './waiting.js';
+import { sizeText } from './export-files.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -61,7 +65,7 @@ export async function relink(t) {
 }
 /** The thread's own group, "No group" where it would stand, and apart from it the other groups it was sent to. */
 function groupBadges(own, sent, theme) {
-  const badge = (name) => h('a', { class: 'badge grp', href: group(name), tip: GROUP_SAYS, text: '@' + name });
+  const badge = (name) => groupBadge(name);
   const more = sent.length > 1
     ? Object.assign(plusBtn(sent.length - 1, 'Groups', () => sent.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null;
   // Without a team, the assistant's word for what the thread is about stands where the team would.
@@ -115,6 +119,7 @@ function actions(t) {
     t.direct ? null : { label: 'Rename', icon: 'pencil', run: startRename },
     t.purpose || t.note ? null : { label: 'Add a purpose', icon: 'pencil', run: () => editAbout(t) },
     t.undo ? { label: 'Undo the assistant', icon: 'undo', run: () => undoTitle(t) } : null,
+    canPin() ? { label: threadPinned(t) ? 'Unpin' : 'Pin', icon: 'pin', kbd: KEY.pin, tip: 'On top of the thread list', run: () => pinThread(t) } : null,
     { label: t.archived ? 'Unarchive' : 'Archive', icon: 'archive', kbd: 'Shift E', run: () => bulkApply(t.archived ? 'unarchive' : 'archive', [t.id]) },
     { label: 'Mark all done', icon: 'check2', disabled: !threadWaitingIds(t).length, run: () => markDoneUi(threadWaitingIds(t)) },
     t.direct ? null : { label: 'People', icon: 'userplus', run: () => showPeople(t) },
@@ -244,7 +249,7 @@ function section(id, title, n, ...body) {
 /** Where the thread belongs, what it grew out of and how it goes on. An older broker says nothing of groups. */
 function about(t) {
   const row = (label, ...value) => [h('dt', { text: label }), h('dd', null, value)];
-  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, tip: GROUP_SAYS, text: '@' + name });
+  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, tip: groupTip(name), text: '@' + name });
   const of = groupOfThread(t.id);
   const own = t.group ? link(t.group) : t.group === null && state.groups.length ? 'No group' : null;
   const chain = [['Grew out of', t.parent], ['Goes on from', t.continues], ['Goes on in', t.continuedBy]];
@@ -292,7 +297,8 @@ function showPeople(t) {
   foldSection('people', false);
   openPopover($('#tv-more', el.view), peopleSection(t), { label: 'People', cls: 'tv-pop', align: 'end' });
 }
-const decidedRow = (t) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': 'd' + d.id, tip: 'Jump to this decision', onclick: (e) => {
+/** A row of the details that leads to one message; `k` tells two rows of the same message apart. */
+const jumpRow = (t, k, tip) => (d) => h('a', { href: thread(t.id, d.id), class: 'ti two-l', 'data-k': k + d.id, tip, onclick: (e) => {
   if (elsewhere(e)) return;
   e.preventDefault();
   closePop(false);
@@ -313,6 +319,19 @@ function files(t, refs) {
   }, text: 'Show all ' + fmtN(refs.length) }) : null;
   return [box, more];
 }
+/** Every file of the thread, newest first: a press shows or saves it, the link goes to its message. */
+function attachedRows(t, list) {
+  return list.map((f) => h('div', { class: 'ti-row' },
+    h('button', { type: 'button', class: 'ti two-l', 'data-k': 'att:' + f.id + '.' + f.messageId, tip: SHOWN.has(f.type) ? 'Show it whole' : 'Download it',
+      onclick: () => { closePop(false); if (SHOWN.has(f.type)) showPicture([f], 0); else saveFile(f); } },
+      h('b', { text: f.name }), h('small', { class: 'num', text: sizeText(f.size) })),
+    h('a', { class: 'lk', href: thread(t.id, f.messageId), 'data-k': 'atm:' + f.id + '.' + f.messageId, tip: 'Jump to its message', onclick: (e) => {
+      if (elsewhere(e)) return;
+      e.preventDefault();
+      closePop(false);
+      openMessage(f.messageId);
+    } }, 'm' + f.messageId)));
+}
 function commitSection(t, seen) {
   const [toggle, fold] = commitsFold(t, seen);
   const save = downloadBtn('the commits of this thread', TABLE, (read, ctx) => read.commits(ctx, { thread: t.id }));
@@ -320,12 +339,15 @@ function commitSection(t, seen) {
 }
 export function infoNodes(t, seen = detailsSeen()) {
   const info = t.info || {};
+  const pinned = (state.pins || []).flatMap((p) => (p.message?.threadId === t.id ? [p.message] : []));
   return [
     section('about', 'About', null, about(t)),
+    pinned.length ? section('pinned-here', 'Pinned here', pinned.length, pinned.map(jumpRow(t, 'pin', 'Jump to this message'))) : null,
     t.direct ? null : peopleSection(t),
     info.decided ? section('decided', 'Decided here', info.decided.length,
-      info.decided.length ? info.decided.map(decidedRow(t)) : none('No decisions yet.')) : null,
+      info.decided.length ? info.decided.map(jumpRow(t, 'd', 'Jump to this decision')) : none('No decisions yet.')) : null,
     commitSection(t, seen),
+    info.attached?.length ? section('attached', 'Attached', info.attached.length, attachedRows(t, info.attached)) : null,
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }
@@ -359,7 +381,7 @@ export async function loadInfo() {
       api('/api/thread?threadId=' + t.id + '&mentions=1'),
     ]);
     if (state.thread !== t) return;
-    setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions });
+    setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions, attached: view.attached });
     paintInfo();
   } catch (_) { /* the next message tries again */ }
 }
@@ -370,9 +392,15 @@ export function paintHead() {
   const actSlot = $('#tv-done', el.view);
   if (!t || !pillSlot || !actSlot) return;
   const ids = threadWaitingIds(t);
-  pillSlot.replaceChildren(ids.length ? h('span', { class: 'badge waiting num', tip: WAITING_SAYS,
-    text: 'Waiting on you: ' + fmtN(ids.length) }) : '');
-  const had = actSlot.contains(document.activeElement);
+  const onPill = pillSlot.contains(document.activeElement);
+  const had = onPill || actSlot.contains(document.activeElement);
+  // Only when others wait: the pointer or the focus may be on it.
+  if (pillSlot.dataset.ids !== ids.join()) {
+    pillSlot.dataset.ids = ids.join();
+    pillSlot.replaceChildren(ids.length ? h('a', { class: 'badge waiting num', tip: WAITING_SAYS, href: thread(t.id, Math.min(...ids)),
+      text: 'Waiting on you: ' + fmtN(ids.length), ...toWaiting(t.id) }) : '');
+    if (onPill) pillSlot.firstElementChild?.focus({ preventScroll: true });
+  }
   actSlot.dataset.n = String(ids.length);
   actSlot.replaceChildren(ids.length ? h('button', { type: 'button', class: 'btn btn-outline btn-s', id: 'tv-done-btn',
     tip: 'Take them all off your waiting list without an answer', onclick: () => markDone(threadWaitingIds(t)) }, icon('check2', 's'), h('span',
@@ -382,4 +410,5 @@ export function paintHead() {
 }
 onRedraw('head', () => { paintHead(); redraw('waits'); });
 onRedraw('details', paintInfo);
+onRedraw('pins', paintInfo);
 onRedraw('thread-head', repaintHeadFull);

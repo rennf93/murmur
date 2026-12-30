@@ -2,18 +2,23 @@
 import { conversation, thread, where, withAsked } from './links.js';
 import { $, el, elsewhere, h, icon, nearBottom, reduced } from './dom.js';
 import { onRedraw, redraw, state } from './state.js';
-import { KIND_SAYS, TIME, VERDICT_SAYS, momentOf, nameOf, nameTip, plural, timeEl } from './format.js';
+import { KIND_SAYS, TIME, VERDICT_SAYS, momentOf, nameOf, plural, timeEl } from './format.js';
 import { api } from './api.js';
 import { announce, copyBtn, copyText, toast } from './windows.js';
 import { isMsgRef, openMessage, openRef, refTip, viewShown } from './jump.js';
 import { inline, renderBody } from './body.js';
-import { avatar, personItem, plusBtn } from './people.js';
+import { avatar, faceLink, groupBadge, nameLink, personItem, plusBtn } from './people.js';
 import {
   addEarlier, appendMessage, isWaiting, markDone, patchMessage, renameHandle, reopenThread, resolveThread, setBody, setDeliveries, threadCount
 } from './store.js';
 import { followGroup, loadInfoSoon, paintHead, repaintHeadFull } from './thread-head.js';
 import { newDay, newRoot, saysTo, withReply } from './roots.js';
 import { topBlocks } from './channel.js';
+import { answerButtons, drawButtons, takeBack } from './answer-press.js';
+import { pinButton } from './pins.js';
+import { fileRow } from './attached.js';
+import { beforeLine, folded, paintFold } from './fold.js';
+export { folded };
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -43,8 +48,8 @@ export function sinceLine(host, list, prefix) {
 function placeSince() {
   const t = state.thread;
   if (!t) return;
-  sinceLine($('#tv-col', el.view), t.messages, 'm-');
-  if (t.conv) sinceLine($('#conv-col', el.view), t.conv.messages.slice(1), 'c-');
+  sinceLine($('#tv-col', el.view), folded(t.messages).shown, 'm-');
+  if (t.conv) sinceLine($('#conv-col', el.view), folded(t.conv.messages).shown.slice(1), 'c-');
   for (const m of t.messages) paintReplies(m);
 }
 
@@ -102,24 +107,25 @@ function delivRow(dels) {
     dels.length > 8 ? plusBtn(dels.length - 8, 'Recipients', () =>
       dels.map((d) => Object.assign(personItem(d.recipient), { sub: (DELIV[d.state] || ['', d.state])[1] })), 'dchip more') : null);
 }
-function replyTo(m, o) { talk.reply(m, o); }
+/** An answer that counts down on `m` is taken back, and the box starts with it. */
+function replyTo(m, o) {
+  const pressed = takeBack(m.id);
+  talk.reply(m, o || pressed || undefined);
+}
 function actButtons(m) {
-  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reply to m' + m.id,
+  if (!isWaiting(m)) return [h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'reply', 'aria-label': 'Reply to m' + m.id,
     tip: 'Write a reply to this message', onclick: () => replyTo(m) },
     icon('reply', 's'), 'Reply')];
-  return [
-    h('button', { type: 'button', class: 'btn btn-outline btn-s approve', 'aria-label': 'Approve m' + m.id, tip: 'Reply AGREE: the box opens with it filled in',
-      onclick: () => replyTo(m, { verdict: 'agree', prefill: 'AGREE ' }) }, icon('check', 's'), 'Approve'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Reject m' + m.id, tip: 'Reply DISAGREE: the box opens with it filled in',
-      onclick: () => replyTo(m, { verdict: 'disagree', prefill: 'DISAGREE ' }) }, icon('x', 's'), 'Reject'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer', onclick: () => replyTo(m) },
-      icon('reply', 's'), 'Answer'),
-    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'aria-label': 'Mark done, m' + m.id, tip: 'Take it off your waiting list without an answer',
+  return answerButtons(m, () => replyTo(m), [
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'reply', 'aria-label': 'Answer m' + m.id, tip: 'Write your answer',
+      onclick: () => replyTo(m) }, icon('reply', 's'), 'Answer'),
+    h('button', { type: 'button', class: 'btn btn-ghost btn-s', 'data-k': 'done', 'aria-label': 'Mark done, m' + m.id,
+      tip: 'Take it off your waiting list without an answer',
       onclick: async (e) => {
         const c = e.currentTarget.closest('.msg');
         try { await markDone([m.id]); $('.msg-acts button', c)?.focus(); } catch (x) { toast(x.message, 'err'); }
       } }, icon('check2', 's'), 'Mark done'),
-  ];
+  ]);
 }
 /** The nodes of one message: its row in the column, or its place in the conversation (`c-`). */
 const nodesOf = (id) => [$('#m-' + id, el.view), $('#c-' + id, el.view)].filter(Boolean);
@@ -134,15 +140,17 @@ function paintFoot(m) {
       next.querySelectorAll('[data-r]').forEach((n) => { if (was.has(n.dataset.r) && was.get(n.dataset.r) !== n.className) n.classList.add('turn'); });
       dv.replaceWith(next);
     }
+    // What is folded inside a question has no actions of its own.
     const acts = $('.msg-acts', c);
-    const held = acts.contains(document.activeElement);
-    acts.replaceChildren(...actButtons(m));
-    if (held) acts.firstChild.focus({ preventScroll: true });
+    if (acts) drawButtons(acts, actButtons(m));
   }
   if (m.replies !== undefined) paintReplies(m);
   paintHead();
 }
-const refChip = (r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', tip: 'Open message ' + r, onclick: () => openRef(r), text: r })
+/** A message's link names this thread; where it stands in another one, the address goes on there. */
+const msgRef = (r) => h('a', { class: 'badge mono', href: thread(state.thread.id, Number(r.slice(1))), tip: 'Open message ' + r, text: r,
+  onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openRef(r); } });
+const refChip = (r) => (isMsgRef(r) ? msgRef(r)
   : h('button', { type: 'button', class: 'badge mono', tip: 'Copy ' + r, onclick: () => openRef(r) }, h('span', { class: 'clip', text: r })));
 const refs = (m) => (m.references && m.references.length ? h('div', { class: 'msg-refs' },
   m.references.slice(0, 6).map(refChip),
@@ -154,16 +162,16 @@ function footLine(m) {
   const grps = m.groups || [];
   return h('div', { class: 'msg-foot' },
     grps.length || dels.length ? h('div', { class: 'foot-to' }, h('span', { class: 'foot-lbl', text: 'To' }),
-      grps.map((g) => h('span', { class: 'badge grp', tip: 'Sent to the whole group', text: '@' + g })),
+      grps.map((g) => groupBadge(g, 'Sent to the whole group')),
       // An announcement would be a row of everyone.
       m.everyone ? h('span', { class: 'foot-all', text: 'everyone' }) : delivRow(dels)) : null,
     refs(m),
     h('div', { class: 'msg-end' },
       h('div', { class: 'msg-acts' }, actButtons(m)),
-      copyBtn('message m' + m.id, () => m.body),
-      h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id, onclick: () => copyText('m' + m.id) },
-        'm' + m.id)));
+      h('div', { class: 'msg-tools' }, pinButton(m), copyBtn('message m' + m.id, () => m.body), idChip(m))));
 }
+const idChip = (m) => h('button', { type: 'button', class: 'idchip', tip: 'Copy message id', 'aria-label': 'Copy message id m' + m.id,
+  onclick: () => copyText('m' + m.id) }, 'm' + m.id);
 const badges = (m) => [
   m.kind ? h('span', { class: 'badge k-' + m.kind, tip: KIND_SAYS[m.kind], text: m.kind }) : null,
   m.verdict ? h('span', { class: 'badge v-' + m.verdict, tip: VERDICT_SAYS[m.verdict], text: m.verdict }) : null,
@@ -202,18 +210,27 @@ export function fit(host) {
     });
   });
 }
+/** What the session sent just before a question. It has the id its own card would have, so every link lands on it. */
+const beforeFold = (m, inTalk) => h('details', { class: 'msg-before', id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id,
+  ontoggle: (e) => fit(e.currentTarget) },
+  h('summary', { tip: 'Show or hide what was sent just before this question', text: beforeLine(m) }),
+  // Not the class of a card's own text: a question asked again is written into that one.
+  h('div', null, h('div', { class: 'msg-l1' }, timeEl(m.createdAt, 'msg-time'), badges(m)),
+    h('div', { class: 'before-body' }, renderBody(String(m.body ?? ''))), m.files ? fileRow(m.files) : null, refs(m), pinButton(m, true), idChip(m)));
 /** One message. In the column (a row of roots) or in the conversation: `to` is the reply it answers, said when not right above. */
-export function card(m, { inTalk = false, to = null } = {}) {
+export function card(m, { inTalk = false, to = null, before = null } = {}) {
   const you = m.sender === state.owner;
   return h('article', { class: 'msg' + (isWaiting(m) ? ' waiting' : ''), id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id, 'data-seq': m.seq,
     'aria-label': 'Message m' + m.id + ' from ' + nameOf(m.sender) },
-    avatar(m.sender, 'm'),
+    faceLink(m.sender, 'm'),
     h('div', { class: 'msg-main' },
-      h('div', { class: 'msg-l1' }, h('span', { class: 'msg-name' + (you ? ' you' : ''), tip: nameTip(m.sender), text: nameOf(m.sender) }),
+      h('div', { class: 'msg-l1' }, nameLink(m.sender, 'msg-name' + (you ? ' you' : '')),
         timeEl(m.createdAt, 'msg-time'), badges(m),
         to ? h('a', { href: addressOf(m.threadId, { m: to }), class: 'msg-reply', tip: 'Jump to the message this replies to',
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(to); } }, icon('reply', 'xs'), 'to m' + to) : null),
+      before ? beforeFold(before, inTalk) : null,
       bodyOf(m, !inTalk),
+      m.files ? fileRow(m.files) : null,
       m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
       m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
       footLine(m),
@@ -232,9 +249,10 @@ export function renderCards() {
   // They belong to the top of the thread: not above a page that has earlier rows.
   if (!t.moreRoots) kids.push(...topBlocks(t));
   if (t.moreRoots) kids.push(h('button', { type: 'button', class: 'btn btn-outline btn-s earlier', onclick: showEarlier }, icon('down', 's'), 'Show earlier'));
-  t.messages.forEach((m, i) => {
-    if (newDay(t.messages[i - 1], m)) kids.push(dayLine(m));
-    kids.push(card(m));
+  const { shown, before } = folded(t.messages);
+  shown.forEach((m, i) => {
+    if (newDay(shown[i - 1], m)) kids.push(dayLine(m));
+    kids.push(card(m, { before: before.get(m.id) }));
   });
   col.replaceChildren(...kids);
   placeSince();
@@ -273,12 +291,22 @@ function paintBody(m, body) {
   if (m.body === body) return;
   setBody(m, body);
   for (const at of ['#m-', '#c-']) $(at + m.id + ' .msg-body', el.view)?.replaceChildren(renderBody(String(body)));
+  // A page that was away hears of the new words here and nowhere else.
+  redraw('edited', m.id);
+  for (const c of nodesOf(m.id)) {
+    const acts = $('.msg-acts', c);
+    if (acts) { drawButtons(acts, actButtons(m)); continue; }
+    paintFold(c, m);
+  }
 }
 /** A question asked again changes its message. */
-export function showEdit(m) {
+export async function showEdit(m) {
+  // Only a cut one waits: the others stand before this returns.
+  if (m.truncated) await readWhole(m);
   const t = state.thread;
   const known = [...t.messages, ...(t.conv?.messages || [])].filter((x) => x.id === m.id);
   for (const x of known) paintBody(x, m.body);
+  if (!m.joins && known.some((x) => x.joins)) talk?.sync(); // it gave back what it took in: read again
 }
 
 /* ---------- what arrives ---------- */
@@ -353,14 +381,16 @@ export function takeFresh(known, fresh, facts = {}) {
 }
 /** The stream carries what agents were sent; a cut message is read whole before it is shown. */
 export async function showLive(m) {
-  if (m.truncated) {
-    try {
-      const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
-      const whole = r.messages.find((x) => x.id === m.id);
-      if (whole) setBody(m, whole.body);
-    } catch (_) { /* what was sent is better than nothing */ }
-  }
+  await readWhole(m);
   await appendLive(m);
+}
+async function readWhole(m) {
+  if (!m.truncated) return;
+  try {
+    const r = await api('/api/thread?threadId=' + m.threadId + '&full=1&around=' + m.seq + '&radius=0');
+    const whole = r.messages.find((x) => x.id === m.id);
+    if (whole) setBody(m, whole.body);
+  } catch (_) { /* what was sent is better than nothing */ }
 }
 /** The broker's own words for who leaves a thread or is back in it: they reopen nothing. */
 const WHO_IS_IN = /^(Left this thread|Removed \S+ from this thread|Added \S+ back to this thread)\.$/;
@@ -458,6 +488,11 @@ onRedraw('renamed', (from, to) => {
   redraw('talk');
 });
 onRedraw('foot', paintFoot);
+onRedraw('pressed', (id) => {
+  const t = state.thread;
+  const m = t && [...t.messages, ...(t.conv?.messages || [])].find((x) => x.id === id);
+  if (m) paintFoot(m);
+});
 onRedraw('thread', syncThread);
 onRedraw('deliveries', refreshDeliveries);
 onRedraw('waits', findWaits);

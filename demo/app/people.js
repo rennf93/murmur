@@ -1,10 +1,32 @@
 /* Avatars, stacks of them and the list behind a "+N". */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, peerOf } from './format.js';
+import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, nameTip, peerOf } from './format.js';
 import { closePop, openPopover } from './windows.js';
 import { group, session } from './links.js';
 
+/** The page of a session; null for the owner, and for a handle nobody has. */
+const pageOf = (handle) => { const p = peerOf(handle); return p && !p.isOwner ? session(handle) : null; };
+/** A name that leads to its session's page, where it has one. */
+export function nameLink(handle, cls, attrs) {
+  const href = pageOf(handle);
+  return h(href ? 'a' : 'span', { class: (cls || '') + (href ? ' who-link' : ''), href, tip: nameTip(handle) || (href && SESSION_SAYS),
+    text: nameOf(handle), ...attrs });
+}
+/** Its picture, leading there too: the name beside it is the one the keyboard and a screen reader get. */
+export function faceLink(handle, size) {
+  const href = pageOf(handle);
+  return href ? h('a', { class: 'face-link', href, tabindex: '-1', 'aria-hidden': 'true', tip: SESSION_SAYS }, avatar(handle, size))
+    : avatar(handle, size);
+}
+/** What the group is for, then what a press does. */
+export const groupTip = (name, says = GROUP_SAYS) => [state.groups.find((g) => g.name === name)?.description, says].filter(Boolean).join(' \u00b7 ');
+export function groupBadge(name, says) {
+  const node = h('a', { class: 'badge grp', href: group(name), tip: groupTip(name, says), text: '@' + name });
+  // The groups may come after the badge, or be described while it stands.
+  for (const type of ['pointerenter', 'focus']) node.addEventListener(type, () => { node.dataset.tip = groupTip(name, says); });
+  return node;
+}
 export function avatar(handle, size, presence) {
   const p = peerOf(handle);
   const you = p && p.isOwner;
@@ -38,7 +60,7 @@ export const personItem = (hd) => {
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
     href: p && !p.isOwner ? session(hd) : null, tip: p && !p.isOwner ? SESSION_SAYS : null };
 };
-export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: GROUP_SAYS });
+export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: groupTip(g) });
 export function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));

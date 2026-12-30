@@ -1,5 +1,5 @@
 /* Tags in a message box: the list at the caret, the line that counts whom they add, the question before @everyone. */
-import { h } from './dom.js';
+import { h, px } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { nameOf, plural } from './format.js';
 import { avatar, groupAv } from './people.js';
@@ -22,7 +22,7 @@ function placeOf(ta, at) {
 /** Under the caret's line, or above it where the window has no room below. */
 function place(ta, list, at) {
   const p = placeOf(ta, at);
-  list.style.width = Math.min(280, ta.offsetWidth) + 'px';
+  list.style.width = Math.min(px(280), ta.offsetWidth) + 'px';
   list.style.left = ta.offsetLeft + Math.max(0, Math.min(p.x, ta.offsetWidth - list.offsetWidth)) + 'px';
   const room = (window.visualViewport ? window.visualViewport.height : innerHeight) - ta.getBoundingClientRect().top - p.bottom;
   const above = room < list.offsetHeight + 8 && ta.getBoundingClientRect().top + p.top > list.offsetHeight;

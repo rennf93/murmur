@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.19.0';
+const VERSION = '0.20.0';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -39,8 +39,10 @@ const peer = (handle) => peers.find((p) => p.handle === handle);
 const isLive = (p) => p.presence !== 'offline';
 
 let groups = [
-  { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null },
-  { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null },
+  { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null,
+    description: 'The shop API, its limits and its tests', note: 'Name the endpoint you changed.' },
+  { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null,
+    description: 'Guides and reference for the shop' },
   { name: 'release', members: ['release-bot', 'api-builder', 'reviewer', 'mobile-shell', OWNER], createdAt: ago(9 * 1440), threadId: null },
   { name: 'team-data', members: ['data-lead', 'query-tuner', 'schema-check'], createdAt: ago(16 * 1440), threadId: null, starters: 'owner' },
 ];
@@ -52,6 +54,7 @@ const threads = new Map();
 let nextMessage = 6100;
 let nextThread = 180;
 const streams = new Set();
+let attaching = null;
 
 const firstLine = (body) => body.split('\n')[0].trim().slice(0, 120);
 const byId = (id) => messages.find((m) => m.id === id);
@@ -69,9 +72,12 @@ function post(threadId, sender, body, to, o = {}) {
     id: nextMessage++, threadId, seq: inThread(threadId).length, sender, body,
     references: o.references || [], inReplyTo: o.inReplyTo || null, verdict: o.verdict || null,
     kind: o.kind || null, supersedes: o.supersedes || null, groups: o.groups || [], ...(o.everyone ? { everyone: true } : {}), notice: o.quiet === true,
+    ...(o.joins ? { joins: o.joins } : {}),
     mode: o.mode || (o.kind === 'fyi' || o.kind === 'status' ? 'notify' : 'push'),
     createdAt: o.at || Date.now(),
     deliveries: Object.entries(to).map(([recipient, state]) => ({ recipient, state })),
+    // Set while a send or a reply with files runs (see the files block).
+    ...(sender === OWNER && attaching ? { files: attaching } : {}),
   };
   messages.push(m);
   const meta = threads.get(threadId);
@@ -80,9 +86,10 @@ function post(threadId, sender, body, to, o = {}) {
   return m;
 }
 
-function stream(m) {
+// change: a message that is shown already has something new.
+function stream(m, type = 'message') {
   const data = JSON.stringify({ ...full(m), recipients: m.deliveries.map((d) => d.recipient) });
-  for (const s of streams) s.emit(data);
+  for (const s of streams) s.emit(type, data);
 }
 
 const homeOf = (handle) => groups.find((g) => g.members.includes(handle))?.name ?? null;
@@ -155,7 +162,7 @@ const HISTORY = [
   ['release-bot', '@release', 55, 'action', 'Go or no-go for 2.4 this afternoon?', [], { conversation: true }],
   ['api-lead', 'api-builder', 64, 'question', 'Can the migration and the deploy go out separately?', [], {}],
   ['reviewer', '@team-api', 48, 'question', 'Which rate limit headers do we send?\n\nShould clients see the remaining quota on every response, or only when they are close to the limit?', [['api-lead', 'AGREE every response. It costs three headers and saves clients from guessing.', 'agree']], { references: ['src/middleware/limits.ts'] }],
-  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both. Answer 3 or 5.'],
+  ['reviewer', OWNER, 34, 'question', 'Which retry limit should we ship?\n\nThree retries keep the queue short. Five survive a slow restart of the database. Tests pass with both.\nCHOICE: 3 | 5'],
   ['api-builder', OWNER, 41, 'action', 'Approve the 2.4 changelog\n\nEleven entries, one breaking change: the old token header is gone.', [], { references: ['CHANGELOG.md'] }],
   ['data-lead', OWNER, 25, 'question', 'May the nightly job run at 02:00 instead of 04:00?'],
   ['schema-check', OWNER, 12, 'blocker', 'I need a decision: keep the region column or drop it? The old rate limit report still reads it.'],
@@ -476,13 +483,20 @@ function deeper(b) {
   };
 }
 
+// What a session sent just before it asked stands inside the question.
+const dropped = threadStarting('May I drop the unused index');
+const yes = inThread(dropped).at(-1);
+const did = post(dropped, 'schema-check', 'Dropped. The region report went from 9 s to 40 ms.', { [OWNER]: 'acknowledged' }, { inReplyTo: yes.id, kind: 'answer', at: ago(5170) });
+const too = post(dropped, 'schema-check', 'Shall I drop the one on orders.status too?', { [OWNER]: 'replied' }, { inReplyTo: yes.id, kind: 'question', joins: did.id, at: ago(5169) });
+post(dropped, OWNER, 'No, keep it.', { 'schema-check': 'acknowledged' }, { inReplyTo: too.id, kind: 'answer', at: ago(5160) });
+
 /* ---------- what one message or thread looks like ---------- */
 
 const summary = (m) => ({
   id: m.id, threadId: m.threadId, seq: m.seq, sender: m.sender, firstLine: firstLine(m.body), truncated: false,
   references: m.references, isReply: m.inReplyTo !== null, inReplyTo: m.inReplyTo, verdict: m.verdict, via: null,
   kind: m.kind, supersedes: m.supersedes, groups: m.groups, createdAt: m.createdAt, ...(m.sender === OWNER && !m.notice ? { owner: 'dashboard' } : {}),
-  ...(m.everyone ? { everyone: true } : {}),
+  ...(m.everyone ? { everyone: true } : {}), ...(m.files ? { files: m.files } : {}), ...(m.joins ? { joins: m.joins } : {}),
 });
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
@@ -540,7 +554,7 @@ const about = ({ purpose, note }) => ({ ...(purpose ? { purpose } : {}), ...(not
 function rootRow(m) {
   const talk = messages.filter((x) => rootOf(x) === m.id);
   const replies = talk.slice(1);
-  return { ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), replies: replies.length, lastReplyAt: replies.at(-1)?.createdAt ?? null,
+  return { ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}), replies: replies.length, lastReplyAt: replies.at(-1)?.createdAt ?? null,
     repliers: [...new Set(replies.map((x) => x.sender).reverse())], waitsFor: waitingIn(talk) };
 }
 const onlyWith = (session) => [...threads].filter(([id, t]) => !t.direct && inThread(id).every((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)].every((h) => h === session || h === OWNER))
@@ -616,7 +630,7 @@ function threadView(q) {
   if (!threads.has(threadId)) throw refuse('unknown_thread', 'unknown thread: ' + threadId);
   const list = inThread(threadId);
   const body = messageId !== null || q.get('full') === '1';
-  const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })) });
+  const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}) });
   const { direct } = threads.get(threadId);
   const out = { ...info(threadId), latestSeq: list.length - 1, ...(direct ? { earlier: onlyWith(direct) } : {}) };
   if (list[0].everyone) out.writers = [...new Set(list.map((m) => m.sender))].sort();
@@ -625,7 +639,8 @@ function threadView(q) {
     const asked = byId(root);
     // Any part of the same chain holds it.
     need(asked && firstPart(asked.threadId) === firstPart(threadId), 'message ' + root + ' is not in thread ' + threadId);
-    out.messages = messages.filter((m) => rootOf(m) === rootOf(asked)).map((m) => ({ ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })) }));
+    out.messages = messages.filter((m) => rootOf(m) === rootOf(asked))
+      .map((m) => ({ ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}) }));
   } else if (q.get('roots') === '1') {
     const starts = list.filter((m) => !m.inReplyTo && m.seq < Number(q.get('before') ?? Infinity));
     out.messages = [];
@@ -647,6 +662,7 @@ function threadView(q) {
     if (list.length > 50) out.omitted = list.length - 50;
   }
   if (q.get('mentions') === '1') out.mentions = [...new Set(list.slice().reverse().flatMap((m) => m.references))].slice(0, 50);
+  if (q.get('mentions') === '1') out.attached = list.slice().reverse().flatMap((m) => (m.files || []).map((f) => ({ messageId: m.id, ...f })));
   return out;
 }
 
@@ -758,7 +774,8 @@ const status = () => ({ now: Date.now(), peers: peers.map(statusOf), tags: true 
 
 function groupList(detail) {
   return groups.map((g) => {
-    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId, ...(g.starters ? { starters: g.starters } : {}) };
+    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId, ...(g.starters ? { starters: g.starters } : {}),
+      ...(g.description === undefined ? {} : { description: g.description }), ...(g.note === undefined ? {} : { note: g.note }) };
     if (!detail) return out;
     // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
     const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
@@ -1314,6 +1331,7 @@ function groupWrite(b) {
   else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
   else if (b.action === 'conversation') group.threadId = b.threadId;
   else if (b.action === 'starters') group.starters = b.starters === 'owner' ? 'owner' : undefined;
+  else if (b.action === 'about') aboutGroup(group, b);
   else if (b.action === 'rename') {
     const to = groupName(b.to);
     for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
@@ -1322,6 +1340,48 @@ function groupWrite(b) {
     group.name = to;
   } else need(false, 'unknown action: ' + b.action);
   return groupList(false);
+}
+
+// As the broker checks them: a description is one line, a note may have line breaks. Null takes one away.
+function aboutGroup(group, b) {
+  const fields = [['description', 160, /[\u0000-\u001f\u007f]/], ['note', 500, /[\u0000-\u0009\u000b-\u001f\u007f]/]].filter(([name]) => b[name] !== undefined);
+  for (const [name, max, bad] of fields) {
+    const text = b[name];
+    need(text === null || typeof text === 'string', name + ' must be a string or null');
+    need(text === null || (text.trim() !== '' && text.length <= max && !bad.test(text)),
+      name + ' must be 1 to ' + max + ' characters' + (name === 'note' ? '' : ' without control characters'));
+  }
+  for (const [name] of fields) if (b[name] === null) delete group[name]; else group[name] = b[name];
+}
+
+/* ---------- pins ---------- */
+
+// Kept under the first part of a thread; messageId 0 pins the thread itself. Newest first.
+let pins = [];
+const newestPart = (id) => (threads.get(id).continuedBy ? newestPart(threads.get(id).continuedBy) : id);
+const isPinned = (m) => pins.some((p) => p.messageId === m.id);
+
+function pinList() {
+  return { pins: pins.map(({ threadId, messageId, at }) => {
+    const m = messageId ? byId(messageId) : null;
+    const newest = newestPart(threadId);
+    const parts = [...threads.keys()].filter((id) => newestPart(id) === newest).sort((a, b) => a - b);
+    return { at, threadId: newest, thread: threadEntry(newest), ...(m || parts.length < 2 ? {} : { parts }),
+      ...(m ? { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } } : {}) };
+  }) };
+}
+
+function pinWrite(b) {
+  if (b.threadId === undefined && b.messageId === undefined) return pinList();
+  need(typeof b.on === 'boolean' && (b.threadId === undefined) !== (b.messageId === undefined), 'a pin takes threadId or messageId, not both, and on');
+  if (b.messageId !== undefined) need(byId(b.messageId), 'unknown message: ' + b.messageId, 'unknown_message');
+  else need(threads.has(b.threadId), 'unknown thread: ' + b.threadId, 'unknown_thread');
+  const threadId = firstPart(b.messageId === undefined ? b.threadId : byId(b.messageId).threadId);
+  const messageId = b.messageId ?? 0;
+  const same = (p) => p.threadId === threadId && p.messageId === messageId;
+  if (!b.on) pins = pins.filter((p) => !same(p));
+  else if (!pins.some(same)) pins.unshift({ threadId, messageId, at: Date.now() });
+  return pinList();
 }
 
 function moveChanges(from, to) {
@@ -1425,6 +1485,8 @@ const ROUTES = {
   'GET /api/status': status,
   'GET /api/settings': settings,
   'GET /api/groups': () => groupList(true),
+  'GET /api/pins': pinList,
+  'POST /api/pin': (_q, b) => pinWrite(b),
   'GET /api/access': accessView,
   'GET /api/ntfy': () => phone,
   'POST /api/ntfy': (_q, b) => phoneWrite(b),
@@ -1486,11 +1548,52 @@ const answer = (statusCode, body) => {
   return { ok: statusCode === 200, status: statusCode, json: async () => JSON.parse(text) };
 };
 
+/* ---------- files ---------- */
+
+// Kept in this page's memory alone: what you add here is gone with the next page.
+const files = new Map();
+function keep(name, bytes) {
+  const starts = (text, at = 0) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+  const type = starts('\x89PNG') ? 'image/png' : starts('\xff\xd8\xff') ? 'image/jpeg' : starts('GIF8') ? 'image/gif' : starts('RIFF') && starts('WEBP', 8) ? 'image/webp'
+    : starts('%PDF-') ? 'application/pdf' : bytes.includes(0) ? 'application/octet-stream' : 'text/plain';
+  const file = { id: files.size + 1, name, type, size: bytes.length };
+  files.set(file.id, { file, bytes });
+  return file;
+}
+const bytesOf = (binary) => Uint8Array.from(binary, (c) => c.charCodeAt(0));
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAR0lEQVR42mN49vorVuSWdwIrorV6hlEHjTpo1EEjzkEDZTEu9aMOGnXQqINGnoNGS+pRB406aNRBo+2h0apj1EGjDhrhDgIAh8nGtfUa9FEAAAAASUVORK5CYII=';
+messages.find((m) => m.body.startsWith('New screenshots')).files = [keep('settings.png', bytesOf(atob(PNG)))];
+messages.find((m) => m.body.startsWith('Quota headers on every')).files = [keep('headers.txt', bytesOf('RateLimit-Limit: 60\nRateLimit-Remaining: 12\nRateLimit-Reset: 30\n'))];
+
+async function fileRoute(url, o) {
+  if (o.method === 'POST') {
+    const bytes = new Uint8Array(o.body.arrayBuffer ? await o.body.arrayBuffer() : o.body);
+    return answer(200, { file: keep(url.searchParams.get('name') || 'file', bytes) });
+  }
+  const found = files.get(Number(url.pathname.split('/').pop()));
+  if (!found) return answer(404, { error: { code: 'unknown_file', message: 'unknown file' } });
+  return { ok: true, status: 200, arrayBuffer: async () => found.bytes.slice().buffer, blob: async () => new Blob([found.bytes], { type: found.file.type }) };
+}
+ROUTES['POST /api/files'] = fileRoute;
+for (const path of ['POST /api/send', 'POST /api/reply']) {
+  const plain = ROUTES[path];
+  ROUTES[path] = (q, b) => {
+    attaching = b.files ? b.files.map((id) => files.get(id).file) : null;
+    try {
+      return plain(q, b);
+    } finally {
+      attaching = null;
+    }
+  };
+}
+
 window.fetch = async (path, o = {}) => {
   const url = new URL(path, 'http://demo.invalid');
   // The page asks below its own folder.
   url.pathname = url.pathname.slice(Math.max(0, url.pathname.indexOf('/api/')));
   if (url.host !== 'demo.invalid' || !url.pathname.startsWith('/api/')) throw new TypeError('the demo sends nothing');
+  // Bytes go in and out, not JSON.
+  if (url.pathname.startsWith('/api/files')) return fileRoute(url, o);
   const route = ROUTES[(o.method || 'GET') + ' ' + url.pathname];
   try {
     // Like a broker that is older than the page, which then says so.
@@ -1509,16 +1612,16 @@ window.fetch = async (path, o = {}) => {
 window.EventSource = class {
   static CLOSED = 2;
   readyState = 1;
-  listeners = [];
+  listeners = { message: [], change: [] };
   constructor() {
     streams.add(this);
     setTimeout(() => this.onopen && this.onopen(), 0);
   }
   addEventListener(type, fn) {
-    if (type === 'message') this.listeners.push(fn);
+    this.listeners[type]?.push(fn);
   }
-  emit(data) {
-    for (const fn of this.listeners) fn({ data });
+  emit(type, data) {
+    for (const fn of this.listeners[type]) fn({ data });
   }
   close() {
     this.readyState = 2;
@@ -1603,5 +1706,5 @@ if (saved) {
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }
 
-window.murmurDemo = { routes: Object.keys(ROUTES), tell, post };
+window.murmurDemo = { routes: Object.keys(ROUTES), tell, post, change: (m) => stream(m, 'change') };
 })();

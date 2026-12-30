@@ -9,8 +9,11 @@ import { layers, openedPop, toast } from './windows.js';
 import { chatTo, scrollToMsg } from './jump.js';
 import { paintFolds } from './nav.js';
 import { setConversation, isWaiting } from './store.js';
-import { addressOf, card, fit, linkTalk, sinceLine, takeFresh } from './cards.js';
+import { handed } from './handover.js';
+import { addressOf, card, fit, folded, linkTalk, sinceLine, takeFresh } from './cards.js';
 import { buildDock } from './dock.js';
+import { edge } from './edge.js';
+import { paintWaiting, phonePill } from './waiting.js';
 import { replyTarget, saysTo, wantedOf } from './roots.js';
 
 const wanted = () => wantedOf(where().page, where().args, asked());
@@ -18,6 +21,8 @@ const wanted = () => wantedOf(where().page, where().args, asked());
 const COVERS = window.matchMedia('(max-width: 767.98px)');
 /* What the click that opened it asked for, until the messages are there: the message to answer, and who focused what. */
 let pending = null;
+/** The message the walk through what waits sent the reader to, and whether the box takes the keys: it answers it, once. */
+let toAnswer = handed.answer ?? null;
 let seq = 0;
 
 /** To an address of this thread. A second conversation takes the place of the first, so one Back leaves them all. */
@@ -72,17 +77,20 @@ function frame(t) {
   scroll.addEventListener('scroll', () => { if (nearBottom(scroll)) pill.hidden = true; }, { passive: true });
   const away = h('a', { href: addressOf(t.id), class: 'icon-btn sm conv-back', 'aria-label': 'Close the conversation', tip: 'Close ( Esc )',
     onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); back(); } }, icon('left', 's conv-left'), icon('x', 's conv-x'));
-  return h('aside', { class: 'tv-conv', id: 'tv-conv', 'aria-labelledby': 'conv-title' },
-    h('div', { class: 'conv-head' }, away, h('h2', { id: 'conv-title', tabindex: '-1', text: 'Conversation' })),
+  const panel = h('aside', { class: 'tv-conv', id: 'tv-conv', 'aria-labelledby': 'conv-title' },
+    h('div', { class: 'conv-head' }, away, h('h2', { id: 'conv-title', tabindex: '-1', text: 'Conversation' }), phonePill()),
     h('div', { class: 'conv-body' }, scroll, pill));
+  panel.append(edge('conv', panel));
+  return panel;
 }
 const countLine = (n) => h('div', { class: 'day', id: 'conv-count', role: 'separator' }, h('span', { text: plural(n, 'reply', 'replies') }));
-const talkCard = (list, i) => card(list[i], { inTalk: true, to: saysTo(list, i) });
+const talkCard = ({ shown, before }, i) => card(shown[i], { inTalk: true, to: saysTo(shown, i), before: before.get(shown[i].id) });
 function draw(t) {
   const col = $('#conv-col', el.view);
   const list = t.conv.messages;
-  col.replaceChildren(talkCard(list, 0), countLine(list.length - 1), ...list.slice(1).map((_, i) => talkCard(list, i + 1)));
-  sinceLine(col, list.slice(1), 'c-');
+  const talk = folded(list);
+  col.replaceChildren(talkCard(talk, 0), countLine(list.length - 1), ...talk.shown.slice(1).map((_, i) => talkCard(talk, i + 1)));
+  sinceLine(col, talk.shown.slice(1), 'c-');
   fit(col);
 }
 /** Its box answers somebody from the start, and follows what arrives while nothing was chosen or typed. */
@@ -106,7 +114,10 @@ function land(t, at) {
     if (!node) scroll.scrollTop = scroll.scrollHeight;
     else node.scrollIntoView({ block: id === list[0].id ? 'start' : 'center' });
   });
-  if (at) node.classList.add('hit', 'flash');
+  if (!at) return;
+  // What is folded inside a question opens.
+  node.open = true;
+  node.classList.add('hit', 'flash');
 }
 async function show(t, root, at) {
   const asks = pending && (pending.root === root) ? pending : null;
@@ -120,6 +131,7 @@ async function show(t, root, at) {
   const mine = ++seq;
   setConversation(t, { root, messages: [], dock: null });
   el.view.append(frame(t));
+  paintWaiting();
   covered();
   try {
     const data = await api('/api/thread?threadId=' + t.id + '&root=' + root);
@@ -163,12 +175,17 @@ export async function route() {
     scrollToMsg(m, true, 'instant');
     // A search result far up stays marked.
     if (t.mode === 'around') $('#m-' + m, el.view).classList.add('hit');
+    if (answers(m, m)) await show(t, m, null);
     return;
   }
   let data;
   try { data = await api('/api/thread?threadId=' + t.id + '&root=' + m); } catch (e) {
     shut();
-    toast(e.code === 'bad_request' ? 'm' + m + ' is not in t' + t.id + '.' : e.message, 'info');
+    // A reference knows only the message: its link names the thread it stands in, and goes on from there.
+    const at = e.code === 'bad_request' ? await api('/api/thread?messageId=' + m).catch(() => null) : null;
+    if (state.thread !== t || wanted().m !== m) return;
+    if (at && at.threadId !== t.id) chatTo(thread(at.threadId, m), { replace: true });
+    else toast(e.code === 'bad_request' ? 'm' + m + ' is not in t' + t.id + '.' : e.message, 'info');
     return;
   }
   if (state.thread !== t || wanted().m !== m) return;
@@ -179,8 +196,20 @@ export async function route() {
   if ($('#m-' + root, el.view)) scrollToMsg(root, false, 'instant');
   // A starting message older than the loaded rows: the thread is read around it.
   if (root === m && part === t.id) { shut(); await reload(t); return; }
+  answers(m, root);
   await show(t, root, m);
 }
+/** Asks the conversation of `root` to answer `m`, where the walk asked for it. After the key the box does not take the next ones: `w` goes on. */
+function answers(m, root) {
+  if (m !== toAnswer?.id) return false;
+  pending = { root, reply: m, o: { quiet: !toAnswer.typing } };
+  toAnswer = null;
+  return true;
+}
+onRedraw('answer', (it) => {
+  toAnswer = it;
+  if (wanted().m === it.id) route();
+});
 let reload;
 /** How the column is read again around a message, handed in by the thread view. */
 export function linkReload(fn) { reload = fn; }
@@ -191,11 +220,38 @@ async function sync() {
   const { root } = t.conv;
   const data = await api('/api/thread?threadId=' + t.id + '&root=' + root);
   if (state.thread !== t || t.conv?.root !== root) return;
+  let gave = false;
   for (const fresh of data.messages) {
     const known = t.conv.messages.find((x) => x.id === fresh.id);
+    if (known?.joins && !fresh.joins) { release(known); gave = true; }
     if (known) takeFresh(known, fresh);
     else add(root, fresh);
   }
+  if (gave) aim(t); // once every message has what became of it
+}
+/** Puts cards into the conversation in place of `gone`: what is on screen stays where it was. */
+function inPlace(scroll, col, gone, put) {
+  const seen = (n) => n !== gone && n.id !== 'conv-count' && n.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top;
+  const anchor = !gone || nearBottom(scroll) ? null : [...col.children].find(seen);
+  const top = anchor?.getBoundingClientRect().top;
+  gone?.remove();
+  put();
+  if (anchor) settle(() => { scroll.scrollTop += anchor.getBoundingClientRect().top - top; }); // the new card's height is a guess until drawn
+}
+/** A question was closed unread: what it held gets its own card again. */
+function release(question) {
+  const t = state.thread;
+  const id = question.joins;
+  delete question.joins;
+  const col = $('#conv-col', el.view);
+  const fold = $('#c-' + id, col);
+  if (!fold) return;
+  const held = fold.contains(document.activeElement);
+  const talk = folded(t.conv.messages);
+  const node = talkCard(talk, talk.shown.findIndex((m) => m.id === id));
+  inPlace($('.conv-scroll', el.view), col, fold, () => col.insertBefore(node, $('#c-' + question.id, col)));
+  if (held) $('button', node)?.focus({ preventScroll: true });
+  fit(node);
 }
 /** One more reply in the open conversation. */
 function add(root, m) {
@@ -205,11 +261,20 @@ function add(root, m) {
   const stick = nearBottom(scroll);
   const list = [...t.conv.messages, m].sort((a, b) => a.id - b.id);
   setConversation(t, { ...t.conv, messages: list });
-  const node = talkCard(list, list.indexOf(m));
+  const talk = folded(list);
+  const at = talk.shown.indexOf(m);
+  const node = talkCard(talk, at);
   node.classList.add('flash');
-  const next = list[list.indexOf(m) + 1];
-  $('#conv-col', el.view).insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
-  $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
+  const col = $('#conv-col', el.view);
+  // A question takes the card of what was sent before it: what is on screen stays where it was, and so does the focus.
+  const gone = talk.before.has(m.id) ? $('#c-' + m.joins, el.view) : null;
+  const held = gone?.contains(document.activeElement);
+  const next = talk.shown[at + 1];
+  inPlace(scroll, col, gone, () => {
+    col.insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
+    $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
+  });
+  if (held) $('summary', node).focus({ preventScroll: true });
   fit(node);
   aim(t);
   if (stick) scroll.scrollTo({ top: scroll.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });

@@ -2,6 +2,7 @@
 import { h } from './dom.js';
 import { nameOf, initials, peerOf, isLive, now, plural } from './format.js';
 import { lineWidth } from './map-graph.js';
+import { map } from './links.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const NAME_MAX = 24;
@@ -67,7 +68,9 @@ function makePoint(p) {
     ini: p.kind === 'session' ? svg('text', { class: 'mp-ini', 'text-anchor': 'middle' }) : null,
     name: svg('text', { class: 'mp-name' }),
   };
-  const g = svg('g', { class: 'mp-point mp-' + p.kind + (you ? ' you' : '') }, ...Object.values(parts).filter(Boolean));
+  // A link for a new tab; a plain click chooses in place. The list beside the picture is the keyboard's way.
+  const g = svg('a', { class: 'mp-point mp-' + p.kind + (you ? ' you' : ''), href: map(p.id), tabindex: -1 },
+    ...Object.values(parts).filter(Boolean));
   g.dataset.id = p.id;
   return { g, ...parts };
 }

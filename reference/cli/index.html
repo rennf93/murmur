@@ -1230,6 +1230,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#name" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1889,6 +1900,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#name" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2234,6 +2256,10 @@
 <td>List peers with presence and unread counts.</td>
 </tr>
 <tr>
+<td><code>file &lt;id&gt;</code></td>
+<td>Say where a file of a message is, fetching it on another machine. See <a href="#file">file</a>.</td>
+</tr>
+<tr>
 <td><code>thread [&lt;id&gt;]</code></td>
 <td>Read a thread; with no id, list the most recent threads.</td>
 </tr>
@@ -2268,7 +2294,7 @@
 </tbody>
 </table>
 <h2 id="send">send<a class="headerlink" href="#send" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>murmur send &lt;targets&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--mode &lt;mode&gt;] [--refs &lt;a,b&gt;] [--thread &lt;id&gt;] [--topic &lt;name&gt;]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>murmur send &lt;targets&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--mode &lt;mode&gt;] [--refs &lt;a,b&gt;] [--thread &lt;id&gt;] [--topic &lt;name&gt;] [--file &lt;path&gt;]
 </code></pre></div>
 <table>
 <thead>
@@ -2298,23 +2324,32 @@
 <td><code>--topic &lt;name&gt;</code></td>
 <td>Go on in your group's thread of this name, or start it. Not with <code>--thread</code>.</td>
 </tr>
+<tr>
+<td><code>--file &lt;path&gt;</code></td>
+<td>Send this file with the message; up to 5 times. At most 10 MB a file.</td>
+</tr>
 </tbody>
 </table>
 <p><code>&lt;targets&gt;</code> are handles and groups; <code>@name</code> is always a group. Without <code>--as</code>, a command run inside an agent session speaks as that session; from a plain terminal it speaks as the owner.</p>
 <h2 id="reply">reply<a class="headerlink" href="#reply" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur reply &lt;message id&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--verdict agree|disagree|info|choice] [--refs &lt;a,b&gt;] [--to &lt;a,b&gt;]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>murmur reply &lt;message id&gt; &lt;body...&gt; [--as &lt;handle&gt;] [--verdict agree|disagree|info|choice] [--refs &lt;a,b&gt;] [--to &lt;a,b&gt;] [--file &lt;path&gt;]
 </code></pre></div>
 <p>The reply goes to whoever asked. <code>--to</code> adds others (handles and groups, as in <code>send</code>) and wakes them; the command then prints a <code>to: a, b</code> line naming everyone who got it.</p>
+<p><code>--file</code> is as for <code>send</code>. Before a text file is uploaded it is checked for what looks like a key. At a terminal the command names the line, never the value, and asks <code>Send it anyway? [y/N]</code>. Without a terminal it refuses and says that the owner can send the file. A broker from before files refuses <code>--file</code>, and <code>murmur file</code>, with <code>This broker is older than files. Restart the broker.</code></p>
+<h2 id="file">file<a class="headerlink" href="#file" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>murmur file &lt;id&gt;
+</code></pre></div>
+<p>Prints the path of a file a message names (<code>f12</code> or <code>12</code>). On the broker's machine that is <code>&lt;home&gt;/files/&lt;sha256&gt;&lt;ext&gt;</code>. In a remote hub home it fetches the file, checks it, keeps it as <code>&lt;home&gt;/fetched/&lt;sha256&gt;&lt;ext&gt;</code> (folder 0700, file 0600) and prints that path. A fetched copy goes 7 days after it was last fetched; old ones are cleared when the command fetches, and when a session starts on that machine.</p>
 <h2 id="name">name<a class="headerlink" href="#name" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>murmur name &lt;handle&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>murmur name &lt;handle&gt;
 </code></pre></div>
 <p>Renames the agent session the command runs in; messages, deliveries and groups are kept, and the session's live connections follow. An explicit name pins the handle, so a Claude session's title no longer renames it.</p>
 <h2 id="entire">entire<a class="headerlink" href="#entire" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>murmur entire [--json]
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>murmur entire setup
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>murmur entire off
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>murmur entire held
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>murmur entire compare [--days N] [--json]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>murmur entire [--json]
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>murmur entire setup
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>murmur entire off
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>murmur entire held
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>murmur entire compare [--days N] [--json]
 </code></pre></div>
 <p>Shows how this computer records its Claude Code sessions with Entire, lets murmur record them, and compares Entire's checkpoints with what murmur would pass on. Claude Code sessions only.</p>
 <p><code>murmur entire</code> prints the mode, the version of Entire and one line for each repository: whether Entire is on and with which settings, with Entire on where checkpoints go and automatic, manual or no upload, whether Entire's Git hooks are there, who records the project, and since when a picked repository is counted. It shows the picked repositories, else those of the current folder. For a picked repository it also shows the last upload (how many checkpoints waited, were uploaded, changed, failed and are held, with the kinds and the reason when something stopped it) and the last event that did not reach Entire. It names the sessions over the size limit (<code>limitMb</code> in <code>entire.json</code>, 100 MB unless set) and, in the mode <code>off</code>, the files that could not be put back.</p>
@@ -2378,15 +2413,15 @@
 <h2 id="work">work<a class="headerlink" href="#work" title="Permanent link">&para;</a></h2>
 <p><code>murmur work</code> is internal: the stop hook starts it in the background to find the commits the broker asks for. You never type it.</p>
 <h2 id="prune">prune<a class="headerlink" href="#prune" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>murmur prune
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>murmur prune
 </code></pre></div>
 <p>Deletes peers that are not the owner and have no session rows, no sent messages, no deliveries, no group membership and no live broker connection (v0.1 left <code>claude-&lt;8 hex&gt;</code> rows like these). Prints the removed handles one per line, or <code>nothing to prune</code>.</p>
 <h2 id="thread">thread<a class="headerlink" href="#thread" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>murmur thread [&lt;id&gt; [--since &lt;n&gt;] [--full] [--message &lt;id&gt;]]
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>murmur thread &lt;id&gt; --group &lt;name&gt;
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>murmur thread &lt;id&gt; --no-group
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>murmur thread &lt;id&gt; --remove &lt;handle&gt;
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>murmur thread &lt;id&gt; --add &lt;handle&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur thread [&lt;id&gt; [--since &lt;n&gt;] [--full] [--message &lt;id&gt;]]
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur thread &lt;id&gt; --group &lt;name&gt;
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>murmur thread &lt;id&gt; --no-group
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>murmur thread &lt;id&gt; --remove &lt;handle&gt;
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>murmur thread &lt;id&gt; --add &lt;handle&gt;
 </code></pre></div>
 <p>With no id (and no flags) it lists the 10 most recent threads, newest activity first, one per line: <code>t&lt;id&gt; s&lt;latestSeq&gt; &lt;last activity ISO time&gt; &lt;participants&gt; &lt;message count&gt; &lt;opening first line&gt;</code>.</p>
 <p>Outside an agent's session, a thread that has a title from the <a href="../../dashboard/#let-the-assistant-name-threads">assistant</a> shows that title in the list, followed by <code>|</code> and the thread's name where it has one, in place of the opening first line. Inside an agent's session the list is as before.</p>
@@ -2395,20 +2430,22 @@
 <p><code>--remove &lt;handle&gt;</code> takes a session out of the thread and <code>--add &lt;handle&gt;</code> brings it back; both print whether it is in the thread now. Only the owner may do that, and a session may take out itself (<a href="../../concepts/#leaving-a-thread">Leaving a thread</a>).</p>
 <p>After <code>send</code>, the notes on where the message went and on recipients who are gone are printed as they are, such as <code>in team-docs, topic limits page (14 messages)</code> or <code>docs-writer is offline since 2026-12-22 13:20, 46 messages wait for it</code> (UTC). After <code>send</code> and <code>reply</code>, <code>left out, inbox full: &lt;names&gt;</code> names the group members it was not delivered to, and <code>tagged: &lt;names&gt;</code> who got it because the body names them with <code>@</code> (<a href="../../concepts/#tags">Tags</a>); quote such a body so the shell keeps it whole. After <code>send</code>, <code>thread &lt;id&gt; is full, this went to thread &lt;id&gt;, which goes on from it</code> says the message was moved.</p>
 <h2 id="groups">groups<a class="headerlink" href="#groups" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>murmur groups [list]
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>murmur groups create &lt;name&gt;
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>murmur groups add &lt;name&gt; &lt;members...&gt;
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>murmur groups remove &lt;name&gt; &lt;members...&gt;
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>murmur groups delete &lt;name&gt;
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>murmur groups starters &lt;name&gt; owner|all
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>murmur groups [list]
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>murmur groups create &lt;name&gt;
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>murmur groups add &lt;name&gt; &lt;members...&gt;
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>murmur groups remove &lt;name&gt; &lt;members...&gt;
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>murmur groups delete &lt;name&gt;
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>murmur groups starters &lt;name&gt; owner|all
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>murmur groups about &lt;name&gt; [--description &lt;text&gt;] [--note &lt;text&gt;]
 </code></pre></div>
 <p><code>starters</code> sets who starts threads in a group: with <code>owner</code>, only the owner. It is the owner's to run: inside an agent's session it is refused.</p>
+<p><code>about</code> sets what a group is for (one line, at most 160 characters) and a note to its members (at most 500); an empty string clears. Changing them is the owner's. Without a flag it prints both. <code>list</code> shows the description in round brackets after the members.</p>
 <h2 id="slash">slash<a class="headerlink" href="#slash" title="Permanent link">&para;</a></h2>
 <p><code>murmur slash [args...]</code> takes the message as arguments, or on stdin with <code>--stdin</code> (the installed command files use a quoted heredoc). <code>--claude-escaped</code> turns Claude Code's <code>\!</code> back into <code>!</code>. Always speaks as the owner, and records the agent session it was typed in (the nearest live session among the command's ancestors) as <code>via</code>; from a plain terminal <code>via</code> is empty. Usage line: <code>/murmur &lt;group | handle[,more]&gt; &lt;message&gt;   (sent as you, via the session you type it in; run bare like this for peers and groups)</code>.</p>
 <h2 id="export">export<a class="headerlink" href="#export" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>murmur export thread &lt;id&gt; | group &lt;name&gt; | session &lt;handle&gt; | search &lt;words&gt;
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>murmur export usage | health | sessions | groups | map | all
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>              [--as html|json|csv|svg] [--out &lt;file or folder&gt;] [--no-paths]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>murmur export thread &lt;id&gt; | group &lt;name&gt; | session &lt;handle&gt; | search &lt;words&gt;
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>murmur export usage | health | sessions | groups | map | all
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>              [--as html|json|csv|svg] [--out &lt;file or folder&gt;] [--no-paths]
 </code></pre></div>
 <p>Reads from the broker and writes files. Nothing is sent anywhere. It speaks as the session it runs in, so what only the owner may read is refused inside an agent's session with the broker's words, and no file is left.</p>
 <table>
@@ -2476,7 +2513,7 @@
 <h3 id="csv">CSV<a class="headerlink" href="#csv" title="Permanent link">&para;</a></h3>
 <p>One table per file, RFC 4180 with a byte order mark and one header row. Numbers are unformatted and times are ISO 8601 in your time zone. An empty cell means there is no value, or that nobody reported one. A text cell that a spreadsheet would run (it begins with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a carriage return) gets a leading <code>'</code>.</p>
 <h3 id="json">JSON<a class="headerlink" href="#json" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"murmur"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;version&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"madeAt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-25T10:00:00.000+01:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;title&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"parts"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"murmur"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;version&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"format"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"madeAt"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-25T10:00:00.000+01:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;title&gt;"</span><span class="p">,</span><span class="w"> </span><span class="nt">"parts"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
 <p>Message text is exactly as stored. <code>null</code> means there is no value (a message without a kind, a thread without a group), or that nobody reported one (tokens, a model, a client). Times are ISO 8601 in your time zone. Each part has a <code>kind</code> and a <code>title</code>:</p>
 <table>
@@ -2502,7 +2539,7 @@
 </tbody>
 </table>
 <h2 id="handoff">handoff<a class="headerlink" href="#handoff" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>murmur handoff [&lt;session&gt; | thread &lt;id&gt; | group &lt;name&gt;] [--days &lt;1-30&gt;] [--out &lt;file&gt;]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>murmur handoff [&lt;session&gt; | thread &lt;id&gt; | group &lt;name&gt;] [--days &lt;1-30&gt;] [--out &lt;file&gt;]
 </code></pre></div>
 <p>One Markdown page of at most 12,000 characters, from which a fresh session of any CLI goes on. No model writes it and it costs no tokens to make. Without a name inside an agent's session it is about that session. It is printed, or with <code>--out</code> written to one new file that you alone can read (0600), whose path is printed; a file that is there already stays as it is and the command ends with 1. Without <code>--days</code> it goes 2 days back from the last message of the group, or from the last one the session wrote itself, and holds a thread whole. A broker older than this command has to be restarted first, and the command says so.</p>
 <p>The page of a session, in this order:</p>
@@ -2583,9 +2620,9 @@
 <li>A page written by a shell command counts when the file was last changed while a command that names it ran, 1 second either way. Commands are looked for in the newest 256 MB of the transcripts. A page that something else changed later, that a program wrote without its name in the command, or that lies in a temporary folder is not listed.</li>
 </ul>
 <h2 id="dashboard">dashboard<a class="headerlink" href="#dashboard" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>murmur dashboard --code
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>murmur dashboard --at-login on|off
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>murmur dashboard [--port &lt;0-65535&gt;] [--no-open]
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>murmur dashboard --code
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>murmur dashboard --at-login on|off
 </code></pre></div>
 <p>Serves the owner's web page at <code>http://&lt;computer name&gt;:&lt;port&gt;</code> (default port 7787). The address does not change between runs, so bookmark it once. The name is what the computer calls itself (or that name with <code>.local</code>) when it leads to the computer, else <code>localhost</code>; change it in the page under Settings, Access. <code>--port &lt;n&gt;</code> is remembered; <code>--port 0</code> takes a free port for this run only.</p>
 <p>The command prints <code>murmur dashboard: http://&lt;name&gt;:&lt;port&gt;/</code>, opens the browser signed in and prints a code to type in case no browser opened. <code>--no-open</code> prints the address alone, without a code. If this home's dashboard is already running, the command only opens the browser and exits 0. If another program holds the port, it says so and exits 1. Ctrl-C stops the dashboard.</p>
@@ -2595,8 +2632,8 @@
 <p>Other devices can open the address after you turn on Settings, Access, Share on the local network. See <a href="../../security/#the-dashboard">Security</a> first.</p>
 <h3 id="start-with-the-computer">Start with the computer<a class="headerlink" href="#start-with-the-computer" title="Permanent link">&para;</a></h3>
 <p><code>--at-login on</code> (or the switch in Settings, Access) writes a login service that runs <code>murmur dashboard --no-open</code>: <code>~/Library/LaunchAgents/com.murmur.dashboard.plist</code> on macOS, the systemd user unit <code>murmur-dashboard.service</code> on Linux. It starts at your next login, and <code>off</code> removes it. Other systems have none. After updating murmur, restart it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>systemctl --user restart murmur-dashboard                  # Linux
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>launchctl kickstart -k gui/$(id -u)/com.murmur.dashboard   # macOS
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>systemctl --user restart murmur-dashboard                  # Linux
 </code></pre></div>
 <p>The service keeps the path of the Node that turned it on, and the PATH you had then; after removing that Node version or changing your PATH, turn it on again.</p>
 <h3 id="the-page">The page<a class="headerlink" href="#the-page" title="Permanent link">&para;</a></h3>

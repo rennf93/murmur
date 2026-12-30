@@ -1,5 +1,5 @@
 /* What lies over the page: layers, confirm windows, once, menus, popovers, tooltips, notices. */
-import { $, MOD, el, h, icon, reduced, signedOut } from './dom.js';
+import { $, MOD, el, h, icon, px, reduced, signedOut } from './dom.js';
 import { GO, KEY } from './keymap.js';
 
 /** Onto the clipboard, with a notice; the button pressed, if there is one, turns into a check for a moment. */
@@ -217,7 +217,7 @@ function seen(n) {
   const { left, right, top, bottom } = n.getBoundingClientRect();
   if (n.classList.contains('bar')) {
     const bar = n.querySelector('i')?.getBoundingClientRect().top ?? bottom;
-    return { left, right, top: bar - (n.dataset.top ? 16 : 0), bottom };
+    return { left, right, top: bar - (n.dataset.top ? px(16) : 0), bottom };
   }
   if (!n.classList.contains('who-name')) return { left, right, top, bottom };
   const text = document.createRange();
@@ -483,7 +483,8 @@ const KEYS = [
   [['Shift', KEY.resolve], 'Resolve the selected or open thread'], [['Shift', KEY.archive], 'Archive the selected or open thread'],
   [[KEY.list], 'Hide or show the thread list'], [[KEY.info], 'Hide or show the thread details'],
   [[KEY.reply], 'Reply to the last message'], [[KEY.compose], 'New message'], [[KEY.done], 'Mark the open thread done'],
-  [[KEY.approve], 'Approve the newest waiting message'],
+  [[KEY.pin], 'Pin the open thread, or take the pin off'], [[KEY.waiting], 'Open the next message that waits for you'],
+  [[KEY.approve], 'Open the box to approve the newest waiting message'],
   [go(GO.overview), 'Overview'], [go(GO.map), 'Map'], [go(GO.search), 'Search'], [go(GO.chat), 'Chat'], [go(GO.groups), 'Groups'],
   [go(GO.sessions), 'Sessions'], [go(GO.usage), 'Usage'], [go(GO.health), 'Health'], [go(GO.waiting), 'Waiting on you'], [go(GO.all), 'All threads'],
   [[MOD, 'K'], 'Search and commands'], [[KEY.search], 'Search and commands'], [[KEY.help], 'This dialog'], [['Esc'], 'Close the top layer'],

@@ -1,5 +1,5 @@
 /* Writes a report as one HTML file that opens from disk, without a script and without the network. */
-import { iso } from './export-files.js';
+import { fileList, iso } from './export-files.js';
 import { read } from './prose.js';
 
 const ENTITY = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\0': '\uFFFD' };
@@ -85,11 +85,13 @@ function facts(m, talk, seen) {
     by === undefined ? '' : tag('strong', 'Replaced by ' + message(by)),
     got && 'To ' + got,
     m.references.length ? 'References: ' + m.references.map(esc).join(', ') : '',
+    m.files ? 'Files: ' + esc(fileList(m.files)) : '',
   ].filter(Boolean).join(' \u00b7 ');
 }
 function message(m, talk, seen, zone) {
   const badge = (v) => (v ? tag('span', esc(v), cls('badge')) : '');
-  const head = who(talk, m.sender) + ' ' + tag('time', when(m.createdAt, zone)) + ' ' + tag('span', 'm' + esc(m.id)) + badge(m.kind) + badge(m.verdict);
+  const marks = badge(m.kind) + badge(m.verdict) + badge(m.pinned && 'pinned');
+  const head = who(talk, m.sender) + ' ' + tag('time', when(m.createdAt, zone)) + ' ' + tag('span', 'm' + esc(m.id)) + marks;
   const names = talk.tags ? new Set([...Object.keys(talk.names), ...talk.groups]) : null;
   return tag('article', tag('div', head, cls('head')) + tag('div', facts(m, talk, seen), cls('facts'))
     + tag('div', blocks(read(m.body, names), seen), cls('prose')), cls('msg') + ' id="m' + esc(m.id) + '"');

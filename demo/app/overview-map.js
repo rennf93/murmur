@@ -1,10 +1,10 @@
 /* "Right now" of Overview: the live sessions as a list, machine by machine, and arcs beside it for who talked to whom in
    the last hour. */
-import { cutName, h, reduced } from './dom.js';
+import { cutName, h, px, reduced } from './dom.js';
 import { state } from './state.js';
 import { ago, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, rel, timeEl } from './format.js';
 import { map, session, thread, withAsked } from './links.js';
-import { avatar, showList } from './people.js';
+import { avatar, nameLink, showList } from './people.js';
 import { STATE_WORD, draw, none } from './rows.js';
 
 const SHOWN = 14;
@@ -134,7 +134,7 @@ function seatCounts(order) {
   const spots = order.map((c) => {
     let best = null;
     for (const at of c.points) {
-      const over = taken.reduce((sum, o) => sum + Math.max(0, c.half + o.half + 1 - Math.abs(o.x - at.x)) * Math.max(0, 19 - Math.abs(o.y - at.y)), 0);
+      const over = taken.reduce((sum, o) => sum + Math.max(0, c.half + o.half + 1 - Math.abs(o.x - at.x)) * Math.max(0, px(18) + 1 - Math.abs(o.y - at.y)), 0);
       if (!best || over < best.over) best = { x: at.x, y: at.y, half: c.half, over };
       if (!over) break;
     }
@@ -229,16 +229,17 @@ function captionOf(sel) {
   const list = who ? all.filter((x) => x.a === who || x.b === who).sort((p, q) => q.count - p.count)
     : sel ? all.filter((x) => keyOf(x.a, x.b) === sel.pair) : all.slice(0, 1);
   const newest = list.reduce((best, x) => (!best || (x.at || 0) > (best.at || 0) ? x : best), null);
-  const b = (text) => h('b', { text });
+  const name = (handle) => nameLink(handle, '', { 'data-k': 'n:' + handle });
+  const b = (handle) => h('b', null, name(handle));
   if (!newest) {
-    const line = who ? [b(nameOf(who)), (who === state.owner ? ' have' : ' has') + ' not talked with anyone in the last hour.']
+    const line = who ? [b(who), (who === state.owner ? ' have' : ' has') + ' not talked with anyone in the last hour.']
       : ['Nobody has talked in the last hour.'];
     return { line, whole: line.map((x) => x.textContent ?? x).join(''), small: null, newest };
   }
   const names = list.map((x) => nameOf(otherEnd(x, who)) + ' (' + x.count + ')');
   const more = names.length > 2 ? ' and ' + (names.length - 2) + ' more' : '';
-  const line = who ? [b(nameOf(who)), ' talked with ' + names.slice(0, 2).join(', ') + more]
-    : [b(nameOf(newest.a)), ' and ', b(nameOf(newest.b))];
+  const line = who ? [b(who), ' talked with ', ...list.slice(0, 2).flatMap((x, i) => [i ? ', ' : '', name(otherEnd(x, who)), ' (' + x.count + ')']), more]
+    : [b(newest.a), ' and ', b(newest.b)];
   const whole = who ? nameOf(who) + ' talked with ' + names.join(', ') : nameOf(newest.a) + ' and ' + nameOf(newest.b);
   const total = list.reduce((n, x) => n + x.count, 0);
   const small = plural(total, 'message', 'messages') + ' in the last hour' + (newest.at === undefined ? '' : ', the last ' + ago(newest.at))

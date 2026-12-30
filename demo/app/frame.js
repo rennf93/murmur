@@ -21,6 +21,7 @@ import { KEY as BIND, withKey } from './keymap.js';
 import { setCount, setProblems, tipRail, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
+import { paintWaiting, wirePill } from './waiting.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
 import { watchNotices } from './notices.js';
@@ -31,10 +32,11 @@ let page = null;
 
 function grabElements() {
   for (const id of ['rail', 'favicon', 'skip', 'app', 'fold-list', 'people', 'peer-search', 'peer-filter', 'thread-search', 'thread-filter',
-    'side-foot', 'conn', 'conn-text', 'page-title',
+    'side-foot', 'wait-pill', 'wait-n', 'conn', 'conn-text', 'page-title',
     'cmdk-btn', 'cmdk-kbd', 'theme-btn', 'new-btn', 'seg-waiting', 'seg-waiting-n', 'seg-all', 'seg-people', 'chips', 'threadlist-wrap', 'threadlist',
     'list-state', 'list-more', 'view', 'palette-layer', 'pal-input', 'pal-list', 'sheet-layer', 'sheet-title', 'sheet-body', 'sheet-close', 'pal-filters',
-    'row-act', 'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
+    'row-act', 'row-done', 'row-pin', 'pinned', 'pin-head', 'pin-n', 'pinlist',
+    'confirm-layer', 'confirm-title', 'confirm-text', 'confirm-cancel', 'confirm-ok', 'keys-layer', 'keys-list', 'keys-close', 'toasts', 'live',
     'signin', 'signin-form', 'signin-title', 'signin-code', 'signin-err', 'bulk']) {
     // What only Chat's markup has stands detached elsewhere, so shared code can write to it unseen.
     el[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id) || h('div', { id });
@@ -58,6 +60,7 @@ function wireRail() {
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
+  wirePill(el.waitPill);
   document.addEventListener('click', clickThrough);
   mqDark.addEventListener('change', (e) => {
     let s = null;
@@ -126,7 +129,7 @@ export function start(it) {
   linkRefs(openMessage);
   onRedraw('route', open);
   onRedraw('page', refresh);
-  onRedraw('list', () => setCount(state.inbox ? state.inbox.unreadTotal : 0));
+  onRedraw('list', () => { setCount(state.inbox ? state.inbox.unreadTotal : 0); paintWaiting(); });
   onRedraw('health', () => setProblems(problems()));
   watchNotices();
   grabElements();

@@ -1,9 +1,9 @@
 /* The page of one group: its head, its tabs and the shown one. */
 import { el, h, icon } from '../dom.js';
-import { PAGE, downloadBtn } from '../download.js';
+import { PAGE, downloadBtn, exportItem } from '../download.js';
 import { state } from '../state.js';
 import { DATE_SHORT, peerOf, plural } from '../format.js';
-import { copyBtn, toast } from '../windows.js';
+import { copyBtn, openMenu, toast } from '../windows.js';
 import { groups, visit } from '../links.js';
 import { hand, handed } from '../handover.js';
 import { setPageName } from '../rail.js';
@@ -15,6 +15,7 @@ import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-t
 import { topicsTab } from '../group-threads.js';
 import { unsettled } from '../group-facts.js';
 import { settingsTab } from '../group-settings.js';
+import { aboutHead } from '../group-about.js';
 import { start } from '../frame.js';
 
 const TABS = [['threads', 'Threads'], ['conversation', 'Conversation'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
@@ -27,7 +28,7 @@ function drop(at) {
 }
 
 const TAB_SAYS = { threads: 'Every thread of the group', conversation: 'The thread a message to the group joins', decisions: 'What it decided',
-  members: 'Who is in it', settings: 'Name, conversation and who starts threads' };
+  members: 'Who is in it', settings: 'Name, what it is for, conversation and who starts threads' };
 const MAKE = { threads: topicsTab, conversation: conversationTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
 
 /* ---------- one group: the page ---------- */
@@ -37,6 +38,7 @@ let nodes = null;
 
 function build() {
   host.classList.add('grp');
+  const about = h('div', { class: 'group-head' });
   const meta = h('p', { class: 'num', tip: 'Who is in it and what was sent to it' });
   const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Write to the group, in its conversation',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
@@ -44,8 +46,9 @@ function build() {
   const fresh = h('button', { type: 'button', class: 'btn btn-primary btn-s', tip: 'Start a thread of its own',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: true }) },
     icon('plus', 's'), 'New thread');
-  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'One page a new session goes on from',
-    onclick: () => openHandoff({ group: one.name }) }, icon('arrow', 's'), 'Handoff');
+  const handOver = () => openHandoff({ group: one.name });
+  const handoff = h('button', { type: 'button', class: 'btn btn-outline btn-s off-phone', tip: 'One page a new session goes on from',
+    onclick: handOver }, icon('arrow', 's'), 'Handoff');
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Group' });
   const edges = () => {
     tabs.classList.toggle('more-l', tabs.scrollLeft > 1);
@@ -65,14 +68,19 @@ function build() {
     visit(to.getAttribute('href'), { replace: true });
   });
   tabs.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); e.target.click(); } });
-  const save = downloadBtn('this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name });
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
+  const saved = ['this group', PAGE, (read, ctx) => read.group(ctx, one.name), { title: () => '@' + one.name }];
+  const save = downloadBtn(...saved);
+  save.classList.add('off-phone');
+  const more = h('button', { type: 'button', class: 'icon-btn sm on-phone', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
+    onclick: () => openMenu(more, [{ label: 'Handoff', icon: 'arrow', run: handOver },
+      ...(save.hidden ? [] : [exportItem(saved[0], () => more, ...saved.slice(1))])], { align: 'end', label: 'More actions' }) }, icon('dots', 's'));
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, about, meta),
     h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
-      handoff, save));
+      handoff, save, more));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
-  nodes = { meta, head, tabs, panel, body, save };
+  nodes = { about, meta, head, tabs, panel, body, save };
 }
 
 function leaveView() {
@@ -91,6 +99,13 @@ function paintTabs(g) {
       'aria-controls': 'group-tab',
       tabindex: id === one.tab ? '0' : '-1' }, label, n === undefined ? null : h('span', { class: 'num', tip: COUNTS[id], text: ' ' + n }));
   }));
+}
+
+/** The threads that wait stand first on the Threads tab. */
+function waitingLink(g) {
+  const { n, word } = unsettled(g);
+  return n ? h('a', { class: 'who-link', 'data-k': 'waiting', href: href(g.name), tip: 'Its threads, those that wait first', text: n + ' ' + word })
+    : n + ' ' + word;
 }
 
 /** Header, tabs and the shown tab. Called when the address changes and on every refresh. */
@@ -120,13 +135,18 @@ function paintGroup(error) {
   nameIt(g.name, one.tab);
   nodes.save.hidden = oldBroker(g);
   if (takeNamed(g.name)) { el.pageTitle.tabIndex = -1; el.pageTitle.focus({ preventScroll: true }); }
+  // An older broker keeps neither.
+  draw(nodes.about, JSON.stringify([g.name, g.description, g.note, oldBroker(g)]), () => (oldBroker(g) ? [] : aboutHead(g)));
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
-  nodes.meta.textContent = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
-    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', unsettled(g).n + ' ' + unsettled(g).word]),
-    'created ' + DATE_SHORT.format(g.createdAt)].join(' \u00b7 ') + youStart(g);
+  const said = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
+    ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', waitingLink(g)]),
+    'created ' + DATE_SHORT.format(g.createdAt) + youStart(g)];
+  // Said again only when it changed, so that the link keeps the focus.
+  draw(nodes.meta, said.map((x) => x.textContent ?? x).join(), () => said.flatMap((x, i) => (i ? [' \u00b7 ', x] : [x])));
   paintTabs(g);
-  const on = nodes.tabs.querySelector('[aria-selected="true"]');
-  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const on = nodes.tabs.querySelector('[data-k="' + one.tab + '"]');
+  // Once for each tab: a refresh leaves a reader who scrolled down where they are.
+  if (on && !one.view) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (on && handed.tab) { handed.tab = false; on.focus(); }
   nodes.tabs.dispatchEvent(new Event('scroll'));
   host.classList.toggle('fill', one.tab === 'conversation');
@@ -136,12 +156,13 @@ function paintGroup(error) {
     nodes.panel.replaceChildren(one.view.el);
   }
   one.view.refresh();
+  if (handed.describe && one.tab === 'settings') { handed.describe = false; nodes.panel.querySelector('#group-for').focus(); }
 }
 
 export const groupPage = {
   id: 'group',
   every: 4000,
-  asks: ['inbox', 'threads'],
+  asks: ['inbox', 'threads', 'pins'],
   parent: 'groups',
   up: () => h('a', { class: 'up', href: groups(), tip: 'Back to the list' }, icon('left', 's'), h('span', { class: 'btn-text', text: 'Groups' })),
   open(node, args) {

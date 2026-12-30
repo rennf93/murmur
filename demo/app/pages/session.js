@@ -2,7 +2,7 @@
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import {
-  COMPACTED_SAYS, CONTEXT_SAYS, DATE_SHORT, GROUP_SAYS, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine,
+  COMPACTED_SAYS, CONTEXT_SAYS, DATE_SHORT, SHORT, STATE_SAYS, clientName, lineUnder, machineOf, nameOf, peerOf, peerSince, plural, presenceLine,
   subjectParts, timeEl
 } from '../format.js';
 import { api } from '../api.js';
@@ -10,7 +10,7 @@ import { confirmFresh, copyBtn, here, once, openMenu, toast } from '../windows.j
 import { group, sessions as listAt, settings, thread, usage, visit, withAsked } from '../links.js';
 import { hand, handed, tell } from '../handover.js';
 import { setPageName } from '../rail.js';
-import { avatar } from '../people.js';
+import { avatar, groupTip, nameLink } from '../people.js';
 import { groupCall, loadGroups, loadStatus } from '../store.js';
 import { openComposer } from '../compose.js';
 import { toList } from '../jump.js';
@@ -172,7 +172,7 @@ function paintWaiting(p) {
       : 'Nothing is waiting for this session.')];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { text: m.firstLine || '(no text)' }),
-        h('small', null, nameOf(m.sender) + ', ', timeEl(m.createdAt))),
+        h('small', null, nameLink(m.sender), ', ', timeEl(m.createdAt))),
       h('a', { class: 'btn btn-outline btn-s', href: thread(m.threadId, m.id), 'data-k': 'w' + m.id, 'aria-label': 'Open m' + m.id,
         tip: 'Read it in its thread',
         text: 'Open' }))),
@@ -257,7 +257,7 @@ function paintGroups(p) {
     at.field = at.field || newGroupField(at);
     return h('div', { class: 'panel-b' },
       mine.length ? h('div', { class: 'chips' }, mine.map((g, i) => h('span', { class: 'to-chip' },
-        h('a', { href: group(g), 'data-k': 'g:' + g, tip: GROUP_SAYS }, cut(g)),
+        h('a', { href: group(g), 'data-k': 'g:' + g, tip: groupTip(g) }, cut(g)),
         h('button', { type: 'button', 'data-k': 'x:' + g, 'aria-label': 'Remove from ' + g, tip: 'Take it out of this group', onclick: once(async () => {
           try {
             await groupCall('remove', g, [at.name]);
