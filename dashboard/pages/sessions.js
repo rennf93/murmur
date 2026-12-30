@@ -2,14 +2,14 @@
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import {
-  COMPACTED_SAYS, CONTEXT_SAYS, GROUP_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
+  COMPACTED_SAYS, CONTEXT_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
 } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { ALL, downloadBtn } from '../download.js';
 import { asked, group, session, sessions as listAt, withAsked } from '../links.js';
 import { handed } from '../handover.js';
 import { prefs } from '../prefs.js';
-import { avatar } from '../people.js';
+import { avatar, groupTip } from '../people.js';
 import { openComposer } from '../compose.js';
 import { OLD, STATE_WORD, cut, draw, failure, layoutSwitch, load, loaded, meter, muted, none, rowLink } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from '../session-actions.js';
@@ -136,7 +136,7 @@ const folderText = (p) => (p.cwd ? cut(baseName(p.cwd), p.cwd) : muted('Unknown'
 function groupBadges(p) {
   const gs = groupsOf(p.handle).map((g) => g.name);
   if (!gs.length) return muted('None');
-  return [h('a', { class: 'badge', href: group(gs[0]), tip: GROUP_SAYS }, cut(gs[0])),
+  return [h('a', { class: 'badge', href: group(gs[0]), tip: groupTip(gs[0]) }, cut(gs[0])),
     gs.length > 1 ? h('button', { type: 'button', class: 'badge num', 'data-k': 'g:' + p.handle, 'aria-label': (gs.length - 1) + ' more, show all groups',
       tip: (gs.length - 1) + ' more, show all groups',
       text: '+' + (gs.length - 1), onclick: (e) => openMenu(e.currentTarget, gs.map((g) => ({ label: g, icon: 'users', href: group(g) })),

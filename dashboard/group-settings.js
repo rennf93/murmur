@@ -7,6 +7,7 @@ import { groups } from './links.js';
 import { tell } from './handover.js';
 import { groupCall, loadGroups } from './store.js';
 import { OLD, WHO_SAYS, clean, follow, groupOf, href, note, twin, whoStarts } from './rows.js';
+import { aboutSection } from './group-about.js';
 import { chooseConversation, oldBroker, threadOf, titleOf } from './group-tabs.js';
 
 /* The Settings tab. Its parts share one object, tb: the group's tab (at), the name it last showed (was) and the fields. */
@@ -122,6 +123,7 @@ async function paintSettings(tb) {
     sayUses(tb);
   }
   showStarters(tb, g.starters || 'all');
+  tb.about.refresh();
   fresh.disabled = stale || !g.threadId;
   if (!g.threadId) { current.textContent = 'None. The next message to @' + name + ' starts one.'; return; }
   const t = await threadOf(g.threadId).catch(() => null);
@@ -133,10 +135,11 @@ export function settingsTab(at, drop) {
   nameField(tb);
   conversationButtons(tb);
   const del = deleteButton(at, drop);
+  tb.about = aboutSection(at, tb.stale);
   const { stale, nameIn, hint, uses, err, save, current, choose, fresh } = tb;
   const section = (title, ...rows) => h('section', { class: 'set-sec', 'aria-label': title }, h('h2', { text: title }), h('div', { class: 'set-card' }, rows));
   const col = (sec) => h('div', { class: 'col' }, sec);
-  const el = h('div', { class: 'gset' }, stale ? note('Renaming, the conversation and who starts threads: ' + OLD) : null,
+  const el = h('div', { class: 'gset' }, stale ? note('Renaming, what it is for, the conversation and who starts threads: ' + OLD) : null,
     h('div', { class: 'duo' },
       col(section('Group',
         h('div', { class: 'set-row full' }, h('div', { class: 'set-t' }, h('label', { class: 'set-l', for: 'gs-name', text: 'Name' }), uses),
@@ -145,6 +148,7 @@ export function settingsTab(at, drop) {
         h('div', { class: 'set-row' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Current conversation' }), current),
           h('div', { class: 'set-ctl' }, choose, fresh)),
         startersRow(tb)))),
+    section('What it is for', tb.about.el),
     section('Delete', h('div', { class: 'set-row slim' }, h('div', { class: 'set-t' }, h('span', { class: 'set-l', text: 'Delete this group' }),
       h('span', { class: 'set-d', text: 'Its members and every message stay.' })), del)));
   return { el, refresh: () => paintSettings(tb), leave() {} };

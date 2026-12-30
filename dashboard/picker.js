@@ -45,7 +45,7 @@ export function makePicker(cfg) {
         ? [avatar(it.peer.handle, 's', it.peer.presence), h('span', { class: 'opt-name', text: it.peer.display || it.peer.handle }),
           h('span', { class: 'opt-sub', text: it.peer.display ? it.peer.handle : PRES_WORD[it.peer.presence] })]
         : [groupAv('s'), h('span', { class: 'opt-name', text: it.group.name }),
-          h('span', { class: 'opt-sub', text: 'Group \u00b7 ' + plural(it.group.members.length, 'member', 'members') })])));
+          h('span', { class: 'opt-sub', text: it.group.description || 'Group \u00b7 ' + plural(it.group.members.length, 'member', 'members') })])));
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     mark();

@@ -15,6 +15,7 @@ import { conversationTab, decisionsTab, membersTab, oldBroker } from '../group-t
 import { topicsTab } from '../group-threads.js';
 import { unsettled } from '../group-facts.js';
 import { settingsTab } from '../group-settings.js';
+import { aboutHead } from '../group-about.js';
 import { start } from '../frame.js';
 
 const TABS = [['threads', 'Threads'], ['conversation', 'Conversation'], ['decisions', 'Decisions'], ['members', 'Members'], ['settings', 'Settings']];
@@ -27,7 +28,7 @@ function drop(at) {
 }
 
 const TAB_SAYS = { threads: 'Every thread of the group', conversation: 'The thread a message to the group joins', decisions: 'What it decided',
-  members: 'Who is in it', settings: 'Name, conversation and who starts threads' };
+  members: 'Who is in it', settings: 'Name, what it is for, conversation and who starts threads' };
 const MAKE = { threads: topicsTab, conversation: conversationTab, decisions: decisionsTab, members: membersTab, settings: (at) => settingsTab(at, drop) };
 
 /* ---------- one group: the page ---------- */
@@ -37,6 +38,7 @@ let nodes = null;
 
 function build() {
   host.classList.add('grp');
+  const about = h('div', { class: 'group-head' });
   const meta = h('p', { class: 'num', tip: 'Who is in it and what was sent to it' });
   const msg = h('button', { type: 'button', class: 'btn btn-outline btn-s', tip: 'Write to the group, in its conversation',
     onclick: () => openComposer({ to: ['@' + one.name], newThread: false }) },
@@ -72,13 +74,13 @@ function build() {
   const more = h('button', { type: 'button', class: 'icon-btn sm on-phone', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
     onclick: () => openMenu(more, [{ label: 'Handoff', icon: 'arrow', run: handOver },
       ...(save.hidden ? [] : [exportItem(saved[0], () => more, ...saved.slice(1))])], { align: 'end', label: 'More actions' }) }, icon('dots', 's'));
-  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, meta),
+  const head = h('div', { class: 'ph' }, h('div', { class: 'ph-t' }, about, meta),
     h('div', { class: 'ph-btns' }, fresh, msg, copyBtn('group handle', () => '@' + one.name),
       handoff, save, more));
   const panel = h('div', { class: 'tab-panel', role: 'tabpanel', id: 'group-tab' });
   const body = h('div', { class: 'ph-body' });
   host.append(h('div', { class: 'page-in' }, head, tabs, panel, body));
-  nodes = { meta, head, tabs, panel, body, save };
+  nodes = { about, meta, head, tabs, panel, body, save };
 }
 
 function leaveView() {
@@ -133,6 +135,8 @@ function paintGroup(error) {
   nameIt(g.name, one.tab);
   nodes.save.hidden = oldBroker(g);
   if (takeNamed(g.name)) { el.pageTitle.tabIndex = -1; el.pageTitle.focus({ preventScroll: true }); }
+  // An older broker keeps neither.
+  draw(nodes.about, JSON.stringify([g.name, g.description, g.note, oldBroker(g)]), () => (oldBroker(g) ? [] : aboutHead(g)));
   const gone = g.members.filter((hd) => (peerOf(hd) || {}).presence === 'offline').length;
   const said = [plural(g.members.length, 'member', 'members') + (gone ? ', ' + gone + ' gone' : ''),
     ...(oldBroker(g) ? [] : [plural(g.week, 'message', 'messages') + ' this week', waitingLink(g)]),
@@ -151,6 +155,7 @@ function paintGroup(error) {
     nodes.panel.replaceChildren(one.view.el);
   }
   one.view.refresh();
+  if (handed.describe && one.tab === 'settings') { handed.describe = false; nodes.panel.querySelector('#group-for').focus(); }
 }
 
 export const groupPage = {

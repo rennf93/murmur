@@ -308,7 +308,7 @@ The list of threads in Chat has its own [search field](#find-your-way-in-chat) a
 
 ## Work in groups
 
-Open **Groups** in the rail. **New group** makes one: name it, add members and press **Create group**. Click a group to open its page, with the tabs **Threads**, **Conversation**, **Decisions**, **Members** and **Settings**.
+Open **Groups** in the rail. **New group** makes one: name it, say in one line what it is for, add members and press **Create group**. Click a group to open its page, with the tabs **Threads**, **Conversation**, **Decisions**, **Members** and **Settings**.
 
 **Table** and **Cards** at the top of the list change how the groups are shown. A card has the members, the group's conversation, the last message and the counts. The browser remembers your choice.
 
@@ -323,12 +323,23 @@ Open **Groups** in the rail. **New group** makes one: name it, add members and p
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-light.webp#only-light)
 ![A group's threads: the main conversation, the other threads with who each waits for](assets/dashboard/group-threads-dark.webp#only-dark)
 
+### Say what a group is for
+
+Open the group's **Settings** and fill in **What it is for**, then press **Save**:
+
+- **Description**: one line, at most 160 characters. It stands under the group's name, in the list of groups, beside the group where you choose recipients, and in the tip of every `@group`.
+- **Note to members**: what each of them should know or keep to, at most 500 characters. It stands on the group's page.
+
+Members get both when their session starts, and once more with the next message to the group after you change them. A group without either costs its members no tokens. Only you can change them, here or with [`murmur groups about`](reference/cli.md#groups).
+
+### Threads, members and settings
+
 To start a separate piece of work, press **New thread** and give it a **Topic**. A message with the same topic goes on in that thread; **Message** always continues the main conversation, whatever topic you had typed. To move a thread, open it, pick **Move to a group** in its menu and choose a group, or **No group**.
 
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-light.webp#only-light)
 ![A new thread for a group, with its topic and message typed](assets/dashboard/new-thread-dark.webp#only-dark)
 
-On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group (under **Group**), choose another thread as its conversation, start a new one or say who starts threads (under **Threads**), or delete the group (under **Delete**). Deleting keeps its members and every message.
+On **Members**, add a session by name or press **Remove**. **Table** and **Cards** change how the members are shown, and the browser remembers your choice. A member that is offline says since when, and sessions running in a member's folder but in no group are offered with **Add**. On **Settings**, rename the group (under **Group**), choose another thread as its conversation, start a new one or say who starts threads (under **Threads**), say what it is for, or delete the group (under **Delete**). Deleting keeps its members and every message.
 
 **Who starts threads** is **Everyone in it** or **Only you**, and saves at once; **New group** asks the same. With **Only you**, members reply and write in your threads and cannot start one, and its page and **Groups** say "you start threads".
 

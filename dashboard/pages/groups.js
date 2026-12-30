@@ -30,7 +30,8 @@ const count = (n, stale) => (stale ? muted('-') : n === undefined ? muted('-') :
 function groupRow(g, stale) {
   const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
   const row = h('tr', null,
-    h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null, nameLink(g), h('small', { text: liveLine(g) })))),
+    h('td', null, h('div', { class: 'who' }, groupAv(), h('div', null, nameLink(g), g.description ? h('small', { class: 'clip', text: g.description }) : null,
+      h('small', { text: liveLine(g) })))),
     cell('Members', 'm-cell', faces(g)),
     cell('Conversation', 'conv-cell', conversation(g)),
     cell('Threads', 'r', count(g.threads)),
@@ -44,6 +45,7 @@ function groupCard(g, stale) {
   const total = (n, word) => h('span', null, h('b', { class: 'num', tip: 'Counted for this group' }, count(n, stale && word !== 'threads')), ' ' + word);
   const card = h('article', { class: 'panel card-box' },
     h('div', { class: 'card-h' }, groupAv(), nameLink(g)),
+    g.description ? h('p', { class: 'card-last muted', text: g.description }) : null,
     h('div', { class: 'card-faces' }, faces(g), h('span', { class: 'muted', text: liveLine(g) })),
     g.threadId ? h('div', { class: 'card-conv' }, conversation(g)) : null,
     h('div', { class: 'card-said' }, last || muted(stale ? '-' : 'No messages yet')),

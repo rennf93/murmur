@@ -3,7 +3,7 @@ import { h } from './dom.js';
 import { state } from './state.js';
 import { GROUP_SAYS, KIND_SAYS, SESSION_SAYS, STATE_SAYS, nameOf, peerOf, plural, rel, subjectParts, timeEl } from './format.js';
 import { group, search, session, thread } from './links.js';
-import { avatar, groupAv, groupBadge } from './people.js';
+import { avatar, groupAv, groupBadge, groupTip } from './people.js';
 import { marked } from './search-query.js';
 import { openMessage } from './jump.js';
 import { givenName } from './thread-name.js';
@@ -95,7 +95,7 @@ export function beside(found, threads, q, open) {
   const threadRows = threads.map((t) => entry(thread(t.threadId), null,
     subjectParts(givenName(t), t.first).full || 't' + t.threadId, t.lastAt ? rel(t.lastAt) : '', 'Open this thread'));
   const groupRows = names.groups.map((g) => entry(group(g.name), groupAv('s'), '@' + g.name,
-    plural(g.members.length, 'member', 'members'), GROUP_SAYS));
+    plural(g.members.length, 'member', 'members'), groupTip(g.name)));
   const sessionRows = names.sessions.map((p) => entry(session(p.handle),
     avatar(p.handle, 's', peerOf(p.handle)?.presence), nameOf(p.handle), undefined, SESSION_SAYS));
   const lists = [['Threads', threadRows], ['Groups', groupRows], ['Sessions', sessionRows]];

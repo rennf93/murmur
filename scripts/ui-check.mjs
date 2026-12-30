@@ -401,6 +401,37 @@ const PINS = `(async () => {
   all('.menu [role=menuitem]').find((n) => n.textContent.startsWith('Unpin')).click();
   await until('the thread in its place', () => pinned() === m && below().join() === before);
 })()`;
+// What a group is for: written, saved, under its name, in the list and its cards, taken away and offered again.
+const ABOUT = `(async () => {
+  const $ = (s) => document.querySelector(s);
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { if (f()) return; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const type = (s, text) => { $(s).value = text; $(s).dispatchEvent(new Event('input', { bubbles: true })); };
+  const save = () => $('.about-acts button').click();
+  if (!$('.about-acts button').disabled) throw new Error('Save is on with nothing changed');
+  type('#group-for', 'word '.repeat(31).trim());
+  type('#group-says', 'One line of the note that is long enough to need more room than a phone has.\\n'.repeat(5).trim());
+  save();
+  await until('the description under the name', () => $('.group-for').textContent.startsWith('word word') && $('.about-acts button').disabled);
+  const more = $('.slip .toggle-more');
+  await until('Show all', () => more.checkVisibility());
+  more.click();
+  if ($('#group-note').scrollHeight > $('#group-note').clientHeight + 1) throw new Error('the open note is cut');
+  more.click();
+  type('#group-for', '');
+  save();
+  await until('the offer to add one', () => $('.group-for a')?.textContent === 'Add a description');
+  $('.group-for a').click();
+  if (document.activeElement !== $('#group-for')) throw new Error('the offer does not lead to the field');
+})()`;
+const DELETE_LINE = `run:(() => {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const row = document.querySelector('.set-row.slim').getBoundingClientRect().height;
+  if (row > 3.5 * rem) throw new Error('Delete is ' + row / rem + ' rem high at ' + innerWidth);
+  if (document.scrollingElement.scrollWidth > innerWidth) throw new Error('the page can be pushed sideways at ' + innerWidth);
+})()`;
 const STATES = [
   ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
   ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
@@ -411,6 +442,15 @@ const STATES = [
   ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
   ['pins', 'chat/t180?list=threads', '.msg', ['run:' + PINS]],
   ['pins-row', 'chat?list=threads', '#threadlist [role=option]', ['run:document.querySelector("#threadlist [role=option]:nth-child(2)").focus()', '#row-act:not([hidden]) #row-pin'], '#threadlist-wrap'],
+  ['group-about', 'group/team-api/settings', '#group-for', ['run:' + ABOUT], '.group-about'],
+  ['group-about-listed', 'groups', '.tbl', [`run:(() => {
+    if (!document.querySelector('.tbl').textContent.includes('The shop API')) throw new Error('the list does not say what a group is for');
+  })()`]],
+  ['group-settings-small', 'group/team-api/settings', '#group-for', ['size:320', `run:(() => {
+    const main = document.querySelector('.main');
+    if (main.scrollWidth > main.clientWidth) throw new Error('it can be pushed sideways at 320');
+  })()`], '.group-about'],
+  ['group-settings-wide', 'group/team-api/settings', '#group-for', ['size:1280', DELETE_LINE, 'size:2560', DELETE_LINE]],
   ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
     panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));

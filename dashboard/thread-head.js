@@ -12,7 +12,7 @@ import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef, refTip } from './jump.js';
-import { avatar, groupBadge, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { avatar, groupBadge, groupItem, groupTip, personItem, plusBtn, plusId, stack } from './people.js';
 import { detailsSeen, listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
 import {
@@ -246,7 +246,7 @@ function section(id, title, n, ...body) {
 /** Where the thread belongs, what it grew out of and how it goes on. An older broker says nothing of groups. */
 function about(t) {
   const row = (label, ...value) => [h('dt', { text: label }), h('dd', null, value)];
-  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, tip: GROUP_SAYS, text: '@' + name });
+  const link = (name) => h('a', { href: group(name), 'data-k': 'g:' + name, tip: groupTip(name), text: '@' + name });
   const of = groupOfThread(t.id);
   const own = t.group ? link(t.group) : t.group === null && state.groups.length ? 'No group' : null;
   const chain = [['Grew out of', t.parent], ['Goes on from', t.continues], ['Goes on in', t.continuedBy]];

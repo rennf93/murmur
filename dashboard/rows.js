@@ -25,6 +25,9 @@ export function rowLink(row, address, before) {
   row.dataset.go = address;
   return row;
 }
+/** The most characters of a purpose or a description, and of a note: the broker refuses more. */
+export const LINE = 160;
+export const NOTE = 500;
 export const groupOf = (name) => state.groups.find((g) => g.name === name);
 export const clean = (v) => v.trim().replace(/^@/, '');
 export const href = group;

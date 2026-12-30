@@ -2,10 +2,11 @@
 import { h, icon, rolls, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import {
-  DATE_FULL, ESTIMATE_SAYS, GROUP_SAYS, KIND_SAYS, ago, fmtN, isLive, momentOf, nameOf, plural, rel, subjectParts, timeEl
+  DATE_FULL, ESTIMATE_SAYS, KIND_SAYS, ago, fmtN, isLive, momentOf, nameOf, plural, rel, subjectParts, timeEl
 } from '../format.js';
 import { api, brokerAway } from '../api.js';
 import { chat, group, groups as allGroups, health, map, session, sessions, thread, usage, withAsked } from '../links.js';
+import { groupTip } from '../people.js';
 import { toList } from '../jump.js';
 import { CHART_SAYS, PAGE, PICTURE, TABLE, downloadBtn } from '../download.js';
 import { healthSoon, loadInbox, loadThreads, problems, reloadAll, owed } from '../store.js';
@@ -88,7 +89,7 @@ const openIn = (g) => {
 };
 function groupRow(g) {
   const last = g.last ? nameOf(g.last.sender) + ': ' + g.last.firstLine : 'No messages yet';
-  return h('a', { class: 'att', href: group(g.name), 'data-k': g.name, tip: GROUP_SAYS }, h('span', { class: 'att-i you' }, icon('users', 's')),
+  return h('a', { class: 'att', href: group(g.name), 'data-k': g.name, tip: groupTip(g.name) }, h('span', { class: 'att-i you' }, icon('users', 's')),
     h('div', { class: 'att-t' }, h('b', { text: g.name }), h('small', { text: last })), openIn(g), age(g.lastAt));
 }
 /* Shown with no group too: the column would leave Needs attention alone, mostly blank. */

@@ -6,7 +6,7 @@ import { handed, tell } from './handover.js';
 import { avatar } from './people.js';
 import { makePicker } from './picker.js';
 import { groupCall } from './store.js';
-import { WHO_SAYS, clean, groupOf, href, twin, whoStarts } from './rows.js';
+import { LINE, WHO_SAYS, clean, groupOf, href, twin, whoStarts } from './rows.js';
 
 export function win(title, body, focus, onClose) {
   const layer = document.getElementById('group-layer');
@@ -23,12 +23,19 @@ export function takeNamed(name) {
   handed.named = null;
   return true;
 }
+/** What a new group gets after it is made. A part that fails is said, and the group stands. */
+async function more(name, starters, description) {
+  const but = (what) => (e) => toast('Group ' + name + ' was made' + what + ': ' + e.message, 'err');
+  if (starters === 'owner') await groupCall('starters', name, null, { starters }).catch(but(', but everyone in it still starts threads'));
+  if (description) await groupCall('about', name, null, { description }).catch(but(' without its description'));
+}
 export function newGroup(preset = []) {
   const members = preset.slice();
   const nameErr = h('p', { class: 'err', id: 'ng-err', role: 'alert' });
   const memberErr = h('p', { class: 'err', role: 'alert' });
   const nameIn = h('input', { id: 'ng-name', type: 'text', maxlength: '33', placeholder: 'For example reviewers', autocomplete: 'off', autocapitalize: 'off',
     spellcheck: 'false', 'aria-describedby': 'ng-err' });
+  const aboutIn = h('input', { id: 'ng-for', type: 'text', maxlength: String(LINE), autocomplete: 'off', placeholder: 'What the group works on' });
   const chips = h('span', { class: 'to-chips' });
   const hint = h('p', { class: 'muted' });
   const create = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, tip: 'Make the group with these members', text: 'Create group' });
@@ -56,10 +63,7 @@ export function newGroup(preset = []) {
     const name = clean(nameIn.value);
     try {
       await groupCall('create', name, members.slice());
-      if (starters === 'owner') {
-        await groupCall('starters', name, null, { starters })
-          .catch((e) => toast('Group ' + name + ' was made, but everyone in it still starts threads: ' + e.message, 'err'));
-      }
+      await more(name, starters, aboutIn.value.trim());
       const leaving = here(nameIn);
       if (leaving) closeWin();
       tell('Created group ' + name, leaving && { to: href(name), named: name });
@@ -74,6 +78,7 @@ export function newGroup(preset = []) {
   paint();
   win('New group', [
     h('div', { class: 'field' }, h('label', { for: 'ng-name', text: 'Name' }), nameIn, nameErr, hint),
+    h('div', { class: 'field' }, h('label', { for: 'ng-for', text: 'Description' }), aboutIn),
     h('div', { class: 'field' }, h('label', { for: picker.input.id, text: 'Members' }), picker.el, memberErr),
     h('div', { class: 'field' }, h('span', { class: 'set-l', text: 'Who starts threads' }), who, says),
     h('div', { class: 'win-foot' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-close': true, text: 'Cancel' }), create),

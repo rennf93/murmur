@@ -19,7 +19,14 @@ export function faceLink(handle, size) {
   return href ? h('a', { class: 'face-link', href, tabindex: '-1', 'aria-hidden': 'true', tip: SESSION_SAYS }, avatar(handle, size))
     : avatar(handle, size);
 }
-export const groupBadge = (name, tip = GROUP_SAYS) => h('a', { class: 'badge grp', href: group(name), tip, text: '@' + name });
+/** What the group is for, then what a press does. */
+export const groupTip = (name, says = GROUP_SAYS) => [state.groups.find((g) => g.name === name)?.description, says].filter(Boolean).join(' \u00b7 ');
+export function groupBadge(name, says) {
+  const node = h('a', { class: 'badge grp', href: group(name), tip: groupTip(name, says), text: '@' + name });
+  // The groups may come after the badge, or be described while it stands.
+  for (const type of ['pointerenter', 'focus']) node.addEventListener(type, () => { node.dataset.tip = groupTip(name, says); });
+  return node;
+}
 export function avatar(handle, size, presence) {
   const p = peerOf(handle);
   const you = p && p.isOwner;
@@ -53,7 +60,7 @@ export const personItem = (hd) => {
   return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
     href: p && !p.isOwner ? session(hd) : null, tip: p && !p.isOwner ? SESSION_SAYS : null };
 };
-export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: GROUP_SAYS });
+export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: groupTip(g) });
 export function stack(handles, max, inRow) {
   const owner = state.owner;
   const sorted = handles.filter((x) => x !== owner).concat(handles.filter((x) => x === owner));
