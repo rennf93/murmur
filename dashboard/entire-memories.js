@@ -8,7 +8,10 @@ export const keyOfMemory = (m) => m.repo + '/' + m.id;
 export const placesOf = (m) => ['online', 'here'].filter((w) => m[w]);
 export const placeSays = (m) => (m.here && m.online ? 'here and online' : m.online ? 'online' : 'here');
 /** The one label of a row; an active memory has none. */
-export const labelOf = (m) => (m.status === 'superseded' ? 'Replaced' : m.status === 'retracted' ? 'Retracted' : null);
+export const labelOf = (m) => {
+  const word = m.status === 'superseded' ? 'Replaced' : m.status === 'retracted' ? 'Retracted' : null;
+  return word && m.stillHere ? word + ' online' : word;
+};
 
 /** The search the address holds. */
 export const queryOf = ({ q, repo, kind, all }) => ({ q: (q ?? '').trim().slice(0, 300), repo: repo ?? '', kind: kind ?? '', all: all === '1' ? '1' : '' });
@@ -34,11 +37,15 @@ export function failedSays(failed) {
 /** What may be pressed on an opened memory, as the answer on screen says. `asked`: that answer; `may`: false where a review forbids it. */
 export function buttonsOf(asked, may) {
   const v = asked?.value;
-  if (!may || !v || asked.asking || v.memory.status !== 'active') return { buttons: [] };
+  if (!may || !v || asked.asking) return { buttons: [] };
+  const m = v.memory;
+  // The half of a decision that is still open. A replacement online reaches this computer with Brain's next sync.
+  const half = m.stillHere ? m.status === 'retracted' && 'retractHere' : m.rewritten && 'retractOld';
+  if (!half && m.status !== 'active') return { buttons: [] };
   if (v.unsure.length) {
     return { buttons: [], note: 'Could not look everywhere it may be. Refresh before you change it.', link: v.unsure.includes('online') };
   }
-  return { buttons: [v.memory.online && !v.memory.kept && 'keep', 'replace', 'retract'].filter(Boolean) };
+  return { buttons: half ? [half] : [m.online && !m.kept && 'keep', 'replace', 'retract'].filter(Boolean) };
 }
 export const unsureSays = (unsure) => unsure.map((w) => (w === 'online' ? 'Could not look online.' : 'Could not look on this computer.'));
 
@@ -63,17 +70,17 @@ export function newText(old, text) {
 
 const DONE = { keep: 'Kept.', replace: 'Replaced.', retract: 'Retracted.' };
 const UNANSWERED = 'Entire has not answered. It may have done it.';
-/** The line at the memory after a press. `answer`: the server's; `error`: when murmur itself gave none. */
-export function doneSays(what, answer, error) {
+/** The line at the memory after a press. `answer`: the server's; `error`: when murmur itself gave none; `at`: the places asked. */
+export function doneSays(what, answer, error, at = []) {
   // A refusal of the request itself (4xx) sent nothing; anything else may have done it.
   if (error) return { text: error.status >= 400 && error.status < 500 ? error.message : UNANSWERED };
   if (answer.ok) return { text: DONE[what] };
-  if (answer.half === 'online') {
-    return { text: 'Retracted online. On this computer it failed: ' + answer.text + '.', rest: 'Retract on this computer' };
-  }
-  if (answer.half === 'new') return { text: 'The new text is written. The old one could not be retracted: ' + answer.text + '.', rest: 'Retract the old one' };
+  if (answer.half === 'online') return { text: 'Retracted online. On this computer it failed: ' + answer.text + '.' };
+  if (answer.half === 'new') return { text: 'The new text is written. The old one could not be retracted: ' + answer.text + '.' };
   if (answer.why === 'busy') return { text: 'Another decision on it is under way. Nothing was sent.' };
   if (answer.unsure) return { text: UNANSWERED };
+  // Only Entire's service was not asked then.
+  if (answer.why === 'refused' && at.join() === 'here') return { text: 'On this computer it failed: ' + answer.text + '.' };
   const { text, command } = troubleSays(answer, '');
   return { text: command ? text + ' ' + command : text };
 }

@@ -1613,7 +1613,7 @@ brainDemo.memories ??= [
   [11, 'docs-site', 'convention', 14 * IN_DAY, 'A guide starts with what the reader wants to do, not with how the tool is built.', { here: true }],
   [12, 'docs-site', 'invariant', 15 * IN_DAY, 'Every page of the docs builds without a warning.', { here: true, online: true }],
 ].map(([n, repo, kind, minutes, text, more]) => ({ id: factId(n), repo: 'ada/' + repo, text, kind, at: ago(minutes), status: 'active', next: null,
-  kept: false, here: false, online: false, ...more, session: more.commit ? 'demo-session-0' : null, commit: more.commit ? sha('7ad3c9e1b4') : null }));
+  kept: false, here: false, online: false, stillHere: false, rewritten: false, ...more, session: more.commit ? 'demo-session-0' : null, commit: more.commit ? sha('7ad3c9e1b4') : null }));
 const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
   { ...brainDemo.memories[1], id: factId(91), text: 'w'.repeat(300) }, ...brainDemo.memories] : brainDemo.memories);
 const bare = ({ stuck: _stuck, ...m }) => m;
@@ -1621,7 +1621,7 @@ function demoMemories(q) {
   const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return { value: null, at: null, asking: false };
   const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => words.some((w) => w === 'a' || m.text.toLowerCase().includes(w))
-    && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active'));
+    && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active' || m.stillHere));
   const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
   const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q'), rows: rows.map(bare), failed, brain: DEMO !== 'nobrain',
     asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: false, kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
@@ -1649,10 +1649,17 @@ function demoDecide(b) {
     Object.assign(memory, { status: b.at.includes('online') ? 'superseded' : 'retracted', next: b.at.includes('online') ? next.id : null });
   } else {
     memory.status = 'retracted';
+    // A stuck one is refused twice: with both places, and when the other half is tried alone.
+    const busy = { ok: false, why: 'refused', text: 'Brain is busy with another run' };
     if (memory.stuck && b.at.length > 1) {
-      memory.stuck = false;
-      return { ok: false, why: 'refused', text: 'Brain is busy with another run', half: 'online' };
+      memory.stillHere = true;
+      return { ...busy, half: 'online' };
     }
+    if (memory.stuck) {
+      memory.stuck = false;
+      return busy;
+    }
+    memory.stillHere = false;
   }
   return { ok: true };
 }

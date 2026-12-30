@@ -303,8 +303,8 @@ describe('one review', () => {
       { id: ID(72), review: ID(70), text: '', severity: '', file: null, line: null, status: 'dismissed', reason: 'not so', by: '' },
     ] });
     expect(value!.memories).toEqual({ list: [
-      { id: FACT_ID(1), repo: 'ada/harbor', text: 'The harbor opens at six', kind: 'gotcha', at: Date.parse('2026-12-01T10:00:00Z'), status: 'active', next: null, kept: false, here: false, online: true, commit: SHA(1), session: 'session-1' },
-      { id: FACT_ID(2), repo: 'ada/harbor', text: 'The harbor opens at six', kind: 'gotcha', at: Date.parse('2026-12-02T10:00:00Z'), status: 'superseded', next: FACT_ID(1), kept: true, here: false, online: true, commit: null, session: null },
+      { id: FACT_ID(1), repo: 'ada/harbor', text: 'The harbor opens at six', kind: 'gotcha', at: Date.parse('2026-12-01T10:00:00Z'), status: 'active', next: null, kept: false, here: false, online: true, stillHere: false, rewritten: false, commit: SHA(1), session: 'session-1' },
+      { id: FACT_ID(2), repo: 'ada/harbor', text: 'The harbor opens at six', kind: 'gotcha', at: Date.parse('2026-12-02T10:00:00Z'), status: 'superseded', next: FACT_ID(1), kept: true, here: false, online: true, stillHere: false, rewritten: false, commit: null, session: null },
     ] });
     expect(value!.made).toEqual({ list: [
       { handle: 'tide-writer', name: 'tide-writer', commits: 2 }, { handle: 'reviewer', name: 'reviewer', commits: 1 }, { handle: null, name: 'By hand', commits: 3 },

@@ -83,11 +83,11 @@ async function here(page: EntirePage, d: MemoryDecision): Promise<MemoryDone> {
     const written = await write(page, d, checkout);
     if (!written.ok) return written;
     next = written.value;
-    page.settle(d.repo, d.id, {}, next);
+    page.settle(d.repo, d.id, 'here', {}, next);
   }
   const got = await brain(page, checkout, ['memories', 'retract', d.id, '--json']);
   if (!got.ok) return next === undefined ? got : { ...got, half: 'new' };
-  page.settle(d.repo, d.id, { status: 'retracted' });
+  page.settle(d.repo, d.id, 'here', { status: 'retracted' });
   return { ok: true };
 }
 
@@ -100,7 +100,7 @@ export async function decideMemory(page: EntirePage, d: MemoryDecision): Promise
     if (!d.at.includes('online')) return await here(page, d);
     const got = await online(page, d);
     if (!got.ok) return got;
-    page.settle(d.repo, d.id, d.do === 'keep' ? { kept: true } : d.do === 'retract' ? { status: 'retracted' } : { status: 'superseded', next: got.value!.id }, got.value);
+    page.settle(d.repo, d.id, 'online', d.do === 'keep' ? { kept: true } : d.do === 'retract' ? { status: 'retracted' } : { status: 'superseded', next: got.value!.id }, got.value);
     // What is replaced online reaches this computer with Brain's next sync, which murmur never starts.
     if (d.do !== 'retract' || !d.at.includes('here')) return { ok: true };
     const rest = await here(page, d);

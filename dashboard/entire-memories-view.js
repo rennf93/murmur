@@ -68,8 +68,8 @@ async function press(m, body) {
     mine.at = answers.get(key)?.at ?? mine.at;
   }
   mine.done = true;
-  const says = doneSays(body.do, answer, error);
-  lines.set(key, says);
+  const says = doneSays(body.do, answer, error, body.at);
+  lines.set(key, says.text);
   announce(says.text);
   repaint(key);
   // The button that had the focus is off now.
@@ -113,6 +113,8 @@ const BUTTON = {
   keep: ['Keep', 'Mark it as looked at and kept', (m) => press(m, decision('keep', m))],
   replace: ['Replace', 'Write a new text in its place', (m) => ask('replace', m)],
   retract: ['Retract', 'Take it out of use for good', (m) => ask('retract', m)],
+  retractHere: ['Retract on this computer', 'Do the other half', (m) => press(m, decision('retract', m, ['here']))],
+  retractOld: ['Retract the old one', 'Do the other half', (m) => press(m, decision('retract', m, ['here']))],
 };
 
 /** Where an opened memory comes from, and what stands before and after it. */
@@ -141,6 +143,9 @@ const troubled = (got) => {
   return got.trouble.why === 'unknown' ? 'Could not open it: ' + got.trouble.text + '.' : troubleSays(got.trouble, '').text;
 };
 
+const goneSays = (m) => (m.status === 'superseded' ? 'A newer memory took its place' : 'Taken out of use')
+  + (m.stillHere ? ' online; this computer still uses it' : '');
+
 function fill(node) {
   const { key, path, may } = node.of;
   const open = opened.has(path);
@@ -155,10 +160,9 @@ function fill(node) {
     const label = labelOf(m);
     const { buttons, note, link } = buttonsOf(got, may);
     const trouble = open && got && troubled(got);
-    const rest = says?.rest && v && !got.asking && !v.unsure.length && may;
     const button = (id) => {
       const [text, tip, run] = BUTTON[id];
-      return h('button', { type: 'button', class: 'btn btn-s btn-outline' + (id === 'retract' ? ' btn-danger-t' : ''), tip, disabled: busy,
+      return h('button', { type: 'button', class: 'btn btn-s btn-outline' + (id.startsWith('retract') ? ' btn-danger-t' : ''), tip, disabled: busy,
         'data-k': id + ':' + path,
         onclick: () => run(v.memory) }, text);
     };
@@ -166,18 +170,15 @@ function fill(node) {
       h('div', { class: 'en-mem-top' },
         h('button', { type: 'button', class: 'en-mem-text' + (label ? ' gone' : ''), 'aria-expanded': String(open), 'data-k': 'm:' + path,
           tip: open ? 'Close' : 'Where it comes from, and what can be done', onclick: () => toggle(node), text: m.text }),
-        label ? h('span', { class: 'badge', text: label, tip: label === 'Replaced' ? 'A newer memory took its place' : 'Taken out of use' }) : null),
+        label ? h('span', { class: 'badge', text: label, tip: goneSays(m) }) : null),
       h('span', { class: 'en-facts' }, [m.kind, h('span', { tip: m.repo, text: shortRepo(m.repo) }), placeSays(m),
         m.at ? timeEl(m.at) : null, m.kept ? 'kept' : null]
         .filter(Boolean).flatMap((k, i) => (i ? [' \u00b7 ', k] : [k]))),
-      says ? h('p', { class: 'en-said', role: 'status', tabindex: '-1', 'data-k': 'said:' + path }, says.text + ' ', rest
-        ? h('button', { type: 'button', class: 'btn btn-s btn-outline', disabled: busy, 'data-k': 'rest:' + path, tip: 'Do the other half',
-          onclick: () => press(v.memory, decision('retract', v.memory, ['here'])), text: says.rest }) : null) : null,
+      says ? h('p', { class: 'en-said', role: 'status', tabindex: '-1', 'data-k': 'said:' + path, text: says }) : null,
       !open ? null : h('div', { class: 'en-mem-more' },
         !got || (got.asking && !v) ? h('p', { class: 'muted', text: 'Looking.' }) : null,
         trouble ? h('p', { class: 'note-l', text: trouble }) : null,
-        // After half a decision only the other half is offered.
-        v ? from(v, m, may, path, buttons.length && !rest ? h('div', { class: 'en-acts' }, buttons.map(button)) : null) : null,
+        v ? from(v, m, may, path, buttons.length ? h('div', { class: 'en-acts' }, buttons.map(button)) : null) : null,
         note ? h('p', { class: 'note-l' }, note + ' ', link ? outLink(ENTIRE, 'Open in Entire', 'On entire.com, in a new tab') : null) : null),
     ];
   });

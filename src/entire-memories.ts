@@ -34,6 +34,10 @@ export interface Memory {
   kept: boolean;
   here: boolean;
   online: boolean;
+  // Active on this computer, although Entire says replaced or retracted.
+  stillHere: boolean;
+  // Its new text is written here by a Replace, and it is still active here.
+  rewritten: boolean;
   commit: string | null;
   session: string | null;
 }
@@ -46,7 +50,7 @@ export function onlineMemory(item: Fields, repo: string): Memory[] {
   const from = listOf(item.provenance).map(({ commit, sessionId }) => ({ commit: said(commit), session: said(sessionId) }));
   return [{
     id: item.factId, repo, text: said(item.text, TEXT_MAX), kind: said(item.kind), at: timeOf(item.recordCreatedAt) ?? timeOf(item.createdAt),
-    status: statusOf(item.status), next: said(item.supersededBy) || null, kept: item.accepted === true, here: false, online: true,
+    status: statusOf(item.status), next: said(item.supersededBy) || null, kept: item.accepted === true, here: false, online: true, stillHere: false, rewritten: false,
     commit: from.find((f) => f.commit !== '')?.commit ?? null, session: from.find((f) => f.session !== '')?.session ?? null,
   }];
 }
@@ -60,20 +64,22 @@ export function localMemory(item: Fields, repo: string): Memory[] {
   const from = listOf(item.provenance);
   return [{
     id: item.id, repo, text: said(item.text, TEXT_MAX), kind: said(item.kind), at: timeOf(item.created_at), status: statusOf(item.status), next: said(item.superseded_by) || null,
-    kept: false, here: true, online: false, commit: from.map((f) => said(f.commit)).find((c) => COMMIT.test(c)) ?? null, session: from.map((f) => said(f.session_id)).find((v) => v !== '') ?? null,
+    kept: false, here: true, online: false, stillHere: false, rewritten: false, commit: from.map((f) => said(f.commit)).find((c) => COMMIT.test(c)) ?? null, session: from.map((f) => said(f.session_id)).find((v) => v !== '') ?? null,
   }];
 }
 
 // One memory of both places. Entire's word counts: this computer follows only at Brain's next sync.
-function joined(a: Memory, b: Memory): Memory {
-  const [first, second] = b.online && !a.online ? [b, a] : [a, b];
+function joined(online: Memory, here: Memory): Memory {
   return {
-    ...first, repo: a.repo, here: a.here || b.here, online: a.online || b.online, text: first.text || second.text, at: first.at ?? second.at,
-    next: first.next ?? second.next, commit: first.commit ?? second.commit, session: first.session ?? second.session,
+    ...online, here: true, text: online.text || here.text, at: online.at ?? here.at,
+    next: online.next ?? here.next, commit: online.commit ?? here.commit, session: online.session ?? here.session,
   };
 }
 
 const keyOf = (repo: string, id: string): string => repo.toLowerCase() + ' ' + id;
+
+// What each place said of one memory, never merged: one place says nothing about the other.
+type Copies = Partial<Record<Where, Memory>>;
 
 export interface BrainData {
   // False when this computer has no Brain.
@@ -185,9 +191,9 @@ export class Brain {
   private readonly ended = new Set<string>();
   // Whether a connected repository has memories online, by its id.
   private readonly probes = new Map<string, Promise<Answer<boolean>>>();
-  private readonly seen = new Map<string, Memory>();
-  // What the owner decided: this computer's copy says so only after Brain's next sync.
-  private readonly decided = new Map<string, { at: number; change: Partial<Memory> }>();
+  private readonly seen = new Map<string, Copies>();
+  // The old ones of the new texts written here.
+  private readonly rewritten = new Set<string>();
   private readonly kinds = new Set<string>();
   // The connected repositories a search or a review has met, by owner/name in small letters.
   private readonly places = new Map<string, Connected>();
@@ -217,23 +223,42 @@ export class Brain {
     return this.found;
   }
 
-  // The memories another answer showed: they can be opened and decided on as those a search found.
-  learn(memories: Memory[], place?: Connected): void {
-    if (place !== undefined) this.places.set(place.repo.toLowerCase(), place);
-    for (const m of memories) if (!this.seen.has(keyOf(m.repo, m.id))) this.seen.set(keyOf(m.repo, m.id), m);
+  private file(m: Memory): string {
+    const key = keyOf(m.repo, m.id);
+    this.seen.set(key, { ...this.seen.get(key), ...(m.here ? { here: { ...m, online: false } } : {}), ...(m.online ? { online: { ...m, here: false } } : {}) });
+    return key;
   }
 
-  // What became of one after a decision.
-  settle(repo: string, id: string, change: Partial<Memory>, next?: Memory): void {
-    const have = this.seen.get(keyOf(repo, id));
-    if (have !== undefined) this.seen.set(keyOf(repo, id), { ...have, ...change });
-    this.decided.set(keyOf(repo, id), { at: Date.now(), change: { ...this.decided.get(keyOf(repo, id))?.change, ...change } });
-    if (next !== undefined) this.seen.set(keyOf(repo, next.id), next);
+  // One as both places have it.
+  get(repo: string, id: string): Memory | undefined {
+    const key = keyOf(repo, id);
+    const { here, online } = this.seen.get(key) ?? {};
+    const one = here !== undefined && online !== undefined ? joined(online, here) : online ?? here;
+    const active = here?.status === 'active';
+    return one && { ...one, stillHere: active && online !== undefined && online.status !== 'active', rewritten: active && this.rewritten.has(key) };
+  }
+
+  // The memories another answer showed: they can be opened and decided on as those a search found.
+  learn(memories: Memory[], place: Connected): Memory[] {
+    this.places.set(place.repo.toLowerCase(), place);
+    return memories.map((m) => {
+      this.file(m);
+      return this.get(m.repo, m.id)!;
+    });
+  }
+
+  // What became of one in the place it was decided in.
+  settle(repo: string, id: string, where: Where, change: Partial<Memory>, next?: Memory): void {
+    const copy = this.seen.get(keyOf(repo, id))?.[where] ?? this.get(repo, id);
+    if (copy !== undefined) this.file({ ...copy, here: where === 'here', online: where === 'online', ...change });
+    if (next === undefined) return;
+    this.file(next);
+    if (where === 'here') this.rewritten.add(keyOf(repo, id));
   }
 
   // How Brain files one on this computer: a new text goes where the old one is.
   async filed(id: string, repo: Repo): Promise<Answer<{ paths: string[]; kind: string }>> {
-    const memory = this.seen.get(keyOf(repo.name, id));
+    const memory = this.get(repo.name, id);
     if (memory === undefined) return failed('unknown', AGAIN);
     const got = await this.facts(memory.text.slice(0, Q_MAX), WIDE, repo, this.o.set.signal);
     if (!got.ok) return failed(got.why, got.text);
@@ -246,11 +271,7 @@ export class Brain {
   private async recall(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Memory[]>> {
     const got = await this.facts(q, flags, repo, signal);
     if (!got.ok) return got;
-    return { ok: true, value: got.value.flatMap((f) => localMemory(f, repo.name).map((m) => {
-      const later = this.decided.get(keyOf(m.repo, m.id));
-      // Unless somebody wrote it down once more since.
-      return later === undefined || (timeOf(f.updated_at) ?? 0) > later.at ? m : { ...m, ...later.change };
-    })).filter((m) => flags.includes('--all') || m.status === 'active') };
+    return { ok: true, value: got.value.flatMap((f) => localMemory(f, repo.name)).filter((m) => flags.includes('--all') || m.status === 'active') };
   }
 
   private facts(q: string, flags: string[], repo: Repo, signal: AbortSignal): Promise<Answer<Fields[]>> {
@@ -333,9 +354,10 @@ export class Brain {
     const flush = (): void => {
       const fresh = new Map<string, Memory[]>();
       for (const memory of pending) {
-        const key = keyOf(memory.repo, memory.id);
+        const key = this.file(memory);
+        const now = this.get(memory.repo, memory.id)!;
         const have = at.get(key);
-        const row = have === undefined ? { ...memory } : Object.assign(have, joined(have, memory));
+        const row = have === undefined ? now : Object.assign(have, now);
         if (have === undefined) {
           at.set(key, row);
           const group = fresh.get(memory.repo.toLowerCase());
@@ -343,7 +365,6 @@ export class Brain {
           else group.push(row);
         }
         if (row.kind !== '') this.kinds.add(row.kind);
-        this.seen.set(key, row);
       }
       pending = [];
       const newest = (group: Memory[]): number => Math.max(...group.map((m) => m.at ?? 0));
@@ -415,7 +436,7 @@ export class Brain {
 
   // A memory a search has shown, with what stands before and after it. Both places are asked with its own words, the replaced ones too.
   async chain(id: string, repo: string): Promise<Answer<Chain>> {
-    const memory = this.seen.get(keyOf(repo, id));
+    const memory = this.get(repo, id);
     if (memory === undefined) return failed('unknown', AGAIN);
     const q = memory.text.slice(0, Q_MAX);
     const checkouts = await this.o.repos(false);
@@ -430,7 +451,12 @@ export class Brain {
     };
     const online = async (): Promise<Memory[]> => {
       const c = this.places.get(repo.toLowerCase());
-      if (c === undefined || (this.noEgress && !memory.online)) return [];
+      if (c === undefined) return [];
+      // Nothing is asked online; what is there stays unknown.
+      if (this.noEgress) {
+        if (memory.online) unsure.push('online');
+        return [];
+      }
       const region = (await this.regions())(c);
       if (region === undefined) {
         unsure.push('online');
@@ -438,6 +464,7 @@ export class Brain {
       }
       if (memory.online) {
         const got = await this.list(c.id, memory.repo, { q, pageSize: '20' }, region, this.o.set.signal);
+        if (!got.ok) unsure.push('online');
         return got.ok ? got.value : [];
       }
       // Words that are only here are not sent, its id is, and only where there are memories online.
@@ -447,11 +474,9 @@ export class Brain {
       if (!got.ok && got.status !== 404) unsure.push('online');
       return got.ok ? onlineMemory(fieldsOf(got.value), memory.repo) : [];
     };
-    const known = new Map([...this.seen].filter(([key]) => key.startsWith(repo.toLowerCase() + ' ')).map(([, m]) => [m.id, m]));
-    for (const found of (await Promise.all([here(), online()])).flat()) {
-      const have = known.get(found.id);
-      known.set(found.id, have === undefined ? found : joined(found, have));
-    }
+    for (const found of (await Promise.all([here(), online()])).flat()) this.file(found);
+    const mine = [...this.seen.keys()].filter((key) => key.startsWith(repo.toLowerCase() + ' '));
+    const known = new Map(mine.map((key) => this.get(repo, key.slice(repo.length + 1))!).map((m) => [m.id, m]));
     const self = known.get(id)!;
     // A chain that comes back to itself ends there.
     const passed = new Set([id]);
@@ -467,7 +492,6 @@ export class Brain {
       older.push(...more);
       after = more.map((m) => m.id);
     }
-    this.learn([...newer, ...older]);
     return { ok: true, value: { memory: self, newer, older, unsure } };
   }
 }

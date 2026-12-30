@@ -7,7 +7,7 @@ import { agentsOf } from './entire-agents.js';
 import type { Agents } from './entire-agents.js';
 import { getPaths } from './config.js';
 import { Brain, onlineMemories } from './entire-memories.js';
-import type { Chain, Memories, Memory, MemoryQuery } from './entire-memories.js';
+import type { Chain, Memories, Memory, MemoryQuery, Where } from './entire-memories.js';
 import type { CommitInfo, CommitsResult, StatusResult } from './protocol.js';
 import { findRepos, pooled } from './work.js';
 import type { Repo } from './work.js';
@@ -518,11 +518,11 @@ export class EntirePage {
   }
 
   // What a decision made of a memory, in every answer that shows it: this computer's copy follows only at Brain's next sync.
-  settle(repo: string, id: string, change: Partial<Memory>, next?: Memory): void {
-    this.brain.settle(repo, id, change, next);
+  settle(repo: string, id: string, where: Where, change: Partial<Memory>, next?: Memory): void {
+    this.brain.settle(repo, id, where, change, next);
     const put = (list: Memory[]): Memory[] => list.flatMap((m) => {
       if (m.id !== id || m.repo.toLowerCase() !== repo.toLowerCase()) return [m];
-      return [...(next === undefined || list.some((l) => l.id === next.id) ? [] : [next]), { ...m, ...change }];
+      return [...(next === undefined || list.some((l) => l.id === next.id) ? [] : [this.brain.get(repo, next.id)!]), this.brain.get(repo, id)!];
     });
     for (const [name, kept] of this.kept) {
       const [kind] = name.split(/[ /]/, 1);
@@ -594,7 +594,7 @@ export class EntirePage {
       ]);
       const along = takenAlong(stack, core.base);
       const remembered = part(memories, (v) => onlineMemories(v, full));
-      if ('list' in remembered) this.brain.learn(remembered.list, { repo: full, id: repoId, region });
+      if ('list' in remembered) remembered.list = this.brain.learn(remembered.list, { repo: full, id: repoId, region });
       const threads = new Map(commits.flatMap((c) => c.threads.filter((t) => t.named).map((t) => [t.threadId, t.label])));
       return { ok: true, value: {
         owner, repo, repoId, region, ...core, may: { ...core.may, merge: core.may.merge && along.into !== null }, ...along,

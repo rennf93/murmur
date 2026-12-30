@@ -78,7 +78,7 @@ const NEVER = 1e9;
 describe('a memory of this computer', () => {
   it('is read field by field, and needs an id that is one', () => {
     expect(localMemory({ id: FACT_ID(1), status: 'superseded', superseded_by: FACT_ID(2), provenance: [{ session_id: '', commit: 'short' }, { session_id: 's', commit: SHA(3) }] }, 'ada/kite')).toEqual([
-      { id: FACT_ID(1), repo: 'ada/kite', text: '', kind: '', at: null, status: 'superseded', next: FACT_ID(2), kept: false, here: true, online: false, commit: SHA(3), session: 's' },
+      { id: FACT_ID(1), repo: 'ada/kite', text: '', kind: '', at: null, status: 'superseded', next: FACT_ID(2), kept: false, here: true, online: false, stillHere: false, rewritten: false, commit: SHA(3), session: 's' },
     ]);
     expect(localMemory({ id: 'fact:no' }, 'ada/kite')).toEqual([]);
     expect(localMemory({ id: FACT_ID(1), status: 'candidate' }, 'ada/kite')).toEqual([]);
@@ -340,7 +340,7 @@ describe('an opened memory', () => {
       ['/api/v1/brain/repos/' + ID(51) + '/memories?q=far&pageSize=20']: { code: 1, out: { status: 500, detail: 'x' } },
     });
     await ask();
-    expect((await open(7, 'ada/kite')).value).toMatchObject({ memory: { here: false, online: true }, newer: [], older: [] });
+    expect((await open(7, 'ada/kite')).value).toMatchObject({ memory: { here: false, online: true }, newer: [], older: [], unsure: ['online'] });
     expect(asked('brain recall')).toEqual([recall('tide')]);
   });
 

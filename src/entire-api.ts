@@ -50,7 +50,7 @@ function parse(json: string): unknown {
 }
 
 // Any command of Entire that answers in JSON.
-export async function tell(args: string[], set: EntireOptions & { cwd?: string; input?: string } = {}): Promise<Answer<unknown>> {
+export async function tell(args: string[], set: EntireOptions & { cwd?: string; input?: string; blankDone?: boolean } = {}): Promise<Answer<unknown>> {
   const tool = findTool('entire', set);
   if (tool === null) return failed('missing', 'entire was not found on this computer');
   const run = (argv: string[], input?: string): Promise<Run> => runTool(tool.file, argv, {
@@ -65,6 +65,8 @@ export async function tell(args: string[], set: EntireOptions & { cwd?: string; 
     return failed(why.startsWith('did not answer') ? 'slow' : 'unknown', 'Entire ' + why, { unsure: true });
   }
   const value = parse(got.out);
+  // The command ends with an error for every status but 2xx, so a DELETE answered without a body is done.
+  if (got.code === 0 && set.blankDone === true && got.out.trim() === '') return { ok: true, value: undefined };
   if (got.code === 0) return value === undefined ? failed('unknown', 'the answer is not JSON', { unsure: true }) : { ok: true, value };
   // Brain on this computer says no on stderr, as JSON over several lines.
   const { status, code, detail, error, message } = fieldsOf(value ?? parse(got.err));
@@ -87,5 +89,5 @@ export function ask(path: string, opts: { region?: string; method?: 'GET' | 'POS
   const { region, method = 'GET', body } = opts;
   // The body goes in on stdin: a field on the command line would be converted, or read as a file's name.
   return tell(['api', ...(region !== undefined && REGION.test(region) ? ['--jurisdiction', region] : ['--to', 'cell']), ...(method === 'GET' ? [] : ['-X', method]),
-    ...(body === undefined ? [] : ['--input', '-']), path], { ...set, ...(body === undefined ? {} : { input: JSON.stringify(body) }) });
+    ...(body === undefined ? [] : ['--input', '-']), path], { ...set, blankDone: method === 'DELETE', ...(body === undefined ? {} : { input: JSON.stringify(body) }) });
 }

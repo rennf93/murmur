@@ -54,6 +54,13 @@ describe('a question to Entire', () => {
     await ask(PATH, { region: 'us', method: 'DELETE' }, set);
     expect(entire.calls()[0]!.args).toEqual(['api', '--jurisdiction', 'us', '-X', 'DELETE', PATH]);
   });
+
+  it.each<['DELETE' | 'PATCH', string, object]>([
+    ['DELETE', '', { ok: true }], ['DELETE', ' \n', { ok: true }], ['DELETE', 'gone', { ok: false, unsure: true }], ['PATCH', '', { ok: false, unsure: true }],
+  ])('takes an empty answer for done only to a %s: %j', async (method, out, expected) => {
+    entire.answer({ [method + ' ' + PATH]: { out } });
+    expect(await ask(PATH, { region: 'us', method }, set)).toMatchObject(expected);
+  });
 });
 
 describe('when it does not work', () => {

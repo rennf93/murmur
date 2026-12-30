@@ -12,6 +12,8 @@ describe('a memory row', () => {
     ['one in both places', {}, 'here and online', null, ['online', 'here']],
     ['one only online', { here: false, status: 'superseded' }, 'online', 'Replaced', ['online']],
     ['one only here', { online: false, status: 'retracted' }, 'here', 'Retracted', ['here']],
+    ['one retracted online that is still used here', { status: 'retracted', stillHere: true }, 'here and online', 'Retracted online', ['online', 'here']],
+    ['one replaced online that is still used here', { status: 'superseded', stillHere: true }, 'here and online', 'Replaced online', ['online', 'here']],
   ])('says where it is and its one label: %s', (_what, more, place, label, at) => {
     expect([lib.placeSays(memory(more)), lib.labelOf(memory(more)), lib.placesOf(memory(more))]).toEqual([place, label, at]);
     expect(lib.shortRepo('ada/harbor') + ' ' + lib.keyOfMemory(memory())).toBe('harbor ada/harbor/fact:1');
@@ -23,6 +25,10 @@ describe('a memory row', () => {
     ['kept already', answer({ kept: true }), true, { buttons: ['replace', 'retract'] }],
     ['only here', answer({ online: false }), true, { buttons: ['replace', 'retract'] }],
     ['not active', answer({ status: 'retracted' }), true, { buttons: [] }],
+    ['retracted online and still used here', answer({ status: 'retracted', stillHere: true }), true, { buttons: ['retractHere'] }],
+    ['replaced online and still used here', answer({ status: 'superseded', stillHere: true }), true, { buttons: [] }],
+    ['written anew here, the old one still active', answer({ online: false, rewritten: true }), true, { buttons: ['retractOld'] }],
+    ['a half that is open where not everything could be asked', answer({ status: 'retracted', stillHere: true }, { unsure: ['online'] }), true, { buttons: [], note: 'Could not look everywhere it may be. Refresh before you change it.', link: true }],
     ['a review that may not', answer(), false, { buttons: [] }],
     ['not opened yet', undefined, true, { buttons: [] }],
     ['still asking', { ...answer(), asking: true }, true, { buttons: [] }],
@@ -73,9 +79,9 @@ describe('a decision on a memory', () => {
     ['replaced', 'replace', { ok: true }, undefined, { text: 'Replaced.' }],
     ['retracted', 'retract', { ok: true }, undefined, { text: 'Retracted.' }],
     ['half retracted', 'retract', { ok: false, half: 'online', why: 'refused', text: 'locked' }, undefined,
-      { text: 'Retracted online. On this computer it failed: locked.', rest: 'Retract on this computer' }],
+      { text: 'Retracted online. On this computer it failed: locked.' }],
     ['half replaced', 'replace', { ok: false, half: 'new', why: 'refused', text: 'locked' }, undefined,
-      { text: 'The new text is written. The old one could not be retracted: locked.', rest: 'Retract the old one' }],
+      { text: 'The new text is written. The old one could not be retracted: locked.' }],
     ['busy', 'keep', { ok: false, why: 'busy', text: 'x' }, undefined, { text: 'Another decision on it is under way. Nothing was sent.' }],
     ['unsure', 'keep', { ok: false, why: 'slow', text: 'x', unsure: true }, undefined, unanswered],
     ['refused', 'keep', { ok: false, why: 'refused', text: 'Forbidden' }, undefined, { text: 'Entire said no: Forbidden.' }],
@@ -84,6 +90,10 @@ describe('a decision on a memory', () => {
     ['a request murmur refuses', 'keep', undefined, { status: 400, message: 'the text is too long' }, { text: 'the text is too long' }],
   ])('says what became of it: %s', (_what, what, got, error, expected) => {
     expect(lib.doneSays(what, got, error)).toEqual(expected);
+  });
+
+  it('does not name Entire for a refusal on this computer', () => {
+    expect(lib.doneSays('retract', { ok: false, why: 'refused', text: 'locked' }, undefined, ['here'])).toEqual({ text: 'On this computer it failed: locked.' });
   });
 
   it.each<[string, boolean, unknown, boolean]>([

@@ -130,7 +130,7 @@ describe('after a decision', () => {
 
   it.each<[MemoryDecision['do'], string[], unknown[]]>([
     ['keep', ['online'], [[FACT_ID(1), 'active', null, true]]], ['replace', ['online'], [[FACT_ID(2), 'active', null, false], [FACT_ID(1), 'superseded', FACT_ID(2), false]]],
-    ['replace', ['here'], [[FACT_ID(2), 'active', null, false], [FACT_ID(1), 'retracted', null, false]]], ['retract', ['online', 'here'], [[FACT_ID(1), 'retracted', null, false]]],
+    ['replace', ['here'], [[FACT_ID(2), 'active', null, false], [FACT_ID(1), 'active', null, false]]], ['retract', ['online', 'here'], [[FACT_ID(1), 'retracted', null, false]]],
   ])('every answer that shows it says what became of it: %s %j', async (what, at, became) => {
     await look();
     await s.settled(() => s.page.review('ada', 'harbor', 7));
@@ -156,16 +156,62 @@ describe('after a decision', () => {
     expect(states((await look()).value!.rows)).toEqual([[FACT_ID(1), 'superseded', FACT_ID(2), false], [FACT_ID(2), 'active', null, false]]);
   });
 
-  it('a new search does not bring back what this computer still has as it was, unless it was written down once more', async () => {
+  const first = async (): Promise<Memory | undefined> => {
+    s.page.memories({ q: 'harbor' }, true);
+    return (await look()).value!.rows.find((m) => m.id === FACT_ID(1));
+  };
+  const opened = async (): Promise<Memory> => {
+    s.page.memory(FACT_ID(1), REPO, true);
+    return (await s.settled(() => s.page.memory(FACT_ID(1), REPO))).value!.memory;
+  };
+  const listed = async (): Promise<Memory> => {
+    s.page.review('ada', 'harbor', 7, true);
+    const { memories } = (await s.settled(() => s.page.review('ada', 'harbor', 7))).value as Review;
+    return (memories as { list: Memory[] }).list.find((m) => m.id === FACT_ID(1))!;
+  };
+  const LIST = '/api/v1/brain/repos/' + ID(50) + '/memories?q=The+harbor+opens+at+six&pageSize=20';
+
+  it.each([['the page it was made on', false], ['a restarted dashboard, which only Entire tells', true]])(
+    'a Retract whose second half is refused stays open until that half is done: %s', async (_, restarted) => {
+      const gone = onlineMemory(1, { status: 'retracted' });
+      s.entire.answer({ [ONLINE]: { out: gone }, [LIST]: { out: { items: [gone] } }, [OF_REVIEW]: { out: { items: [gone] } },
+        ['/api/v1/brain/repos/' + ID(50) + '/memories?pageSize=1']: { out: { items: [onlineMemory(5)] } }, [RETRACT]: { code: 1, brainErr: 'locked' } });
+      if (restarted) s.page.brain.learn([localMemory(local(1), REPO)[0]!], { repo: REPO, id: ID(50), region: 'us' });
+      else {
+        await look();
+        expect(await decideMemory(s.page, press('retract', ['online', 'here']))).toMatchObject({ half: 'online' });
+        expect(await first()).toMatchObject({ status: 'retracted', stillHere: true });
+      }
+      const open = { status: 'retracted', here: true, online: true, stillHere: true };
+      expect(await opened()).toMatchObject(open);
+      expect(await listed()).toMatchObject(open);
+      // The other half alone, refused once more.
+      expect(await decideMemory(s.page, press('retract', ['here']))).not.toHaveProperty('half');
+      expect(await opened()).toMatchObject(open);
+      s.entire.answer({ [RETRACT]: { out: {} }, [RECALL]: { out: { facts: [local(1, { status: 'retracted' })] } } });
+      expect(await decideMemory(s.page, press('retract', ['here']))).toEqual({ ok: true });
+      expect(await opened()).toMatchObject({ status: 'retracted', stillHere: false });
+    });
+
+  it.each<[MemoryDecision['do'], string]>([['retract', 'retracted'], ['replace', 'superseded']])(
+    'a new search keeps what this computer still uses after a %s online', async (what, status) => {
+      await look();
+      await decideMemory(s.page, press(what, ['online']));
+      expect(await first()).toMatchObject({ status, here: true, online: true, stillHere: true, rewritten: false });
+      // Once Brain has it no more, no place gives it.
+      s.entire.answer({ [SEARCH]: { out: { facts: [local(3)] } } });
+      expect(await first()).toBeUndefined();
+    });
+
+  it('says of a new text written here that the old one is still active, until it is taken back', async () => {
+    s.entire.answer({ [RETRACT]: { code: 1, brainErr: 'locked' } });
     await look();
-    await decideMemory(s.page, press('retract', ['online']));
-    const again = async (): Promise<unknown[]> => {
-      s.page.memories({ q: 'harbor' }, true);
-      return (await look()).value!.rows.map((m) => m.id);
-    };
-    expect(await again()).toEqual([FACT_ID(3)]);
-    s.entire.answer({ [SEARCH]: { out: { facts: [local(1, { updated_at: new Date(Date.now() + 1000).toISOString() }), local(3)] } } });
-    expect(await again()).toEqual([FACT_ID(1), FACT_ID(3)]);
+    expect(await decideMemory(s.page, press('replace', ['here']))).toMatchObject({ half: 'new' });
+    expect(await first()).toMatchObject({ status: 'active', rewritten: true, stillHere: false });
+    s.entire.answer({ [RETRACT]: { out: {} } });
+    await decideMemory(s.page, press('retract', ['here']));
+    // It is online too, and Entire's word stays.
+    expect((await look()).value!.rows.find((m) => m.id === FACT_ID(1))).toMatchObject({ status: 'active', rewritten: false });
   });
 
   it('an answer that was asked for before it is asked for again', async () => {
@@ -187,6 +233,19 @@ describe('an opened memory', () => {
   const PROBE = '/api/v1/brain/repos/' + ID(50) + '/memories?pageSize=1';
   const some: Reply = { out: { items: [onlineMemory(5)] } };
   const NO_BRAIN: Reply = { code: 1, err: 'the entire-brain plugin is not installed' };
+  const open3 = (): Promise<{ value: Opened | null }> => s.settled(() => s.page.memory(FACT_ID(3), REPO));
+  it('asks Entire nothing when nothing may leave this computer, and says that it did not look online', async () => {
+    s = stand(root, {}, { ENTIRE_BRAIN_NO_EGRESS: '1' });
+    vi.spyOn(s.page, 'repos').mockResolvedValue([{ dir: join(root, 'harbor'), shared: join(root, 'harbor', '.git'), name: 'Ada/Harbor' }]);
+    s.entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } },
+      'brain path': { out: join(root, 'data', 'repos', 'gh', 'ada', 'harbor') }, '/api/v1/trails/gh/ada/harbor/7': { out: detail(7) }, [OF_REVIEW]: { out: { items: [onlineMemory(3)] } },
+      [RECALL]: { out: { facts: [] } } });
+    await s.settled(() => s.page.review('ada', 'harbor', 7));
+    const before = s.entire.calls().length;
+    expect((await open3()).value).toMatchObject({ memory: { online: true }, unsure: ['online'] });
+    expect(s.entire.calls().slice(before).filter(({ args }) => args[0] === 'api' || args[0] === 'project')).toEqual([]);
+  });
+
   it.each<[string, boolean, Record<string, Reply>, object, { repo?: string; region?: undefined }?, NodeJS.ProcessEnv?]>([
     ['it is online too, which no search had shown', true, { [PROBE]: some, [ONLINE]: { out: onlineMemory(1) } }, { memory: { here: true, online: true }, unsure: [] }],
     ['it is not online', true, { [PROBE]: some, [ONLINE]: { code: 1, out: { status: 404, detail: 'x' } } }, { memory: { online: false }, unsure: [] }],
@@ -194,6 +253,7 @@ describe('an opened memory', () => {
     ['Entire does not say', true, { [PROBE]: some, [ONLINE]: REFUSED }, { memory: { online: false }, unsure: ['online'] }],
     ['Entire cannot be asked for the repository', true, { [PROBE]: REFUSED, [ONLINE]: REFUSED }, { unsure: ['online'] }],
     ['Brain does not say', false, { [RECALL]: { code: 1, brainErr: 'locked' } }, { memory: { here: false, online: true }, unsure: ['here'] }],
+    ['Entire does not answer for one that is online', false, { ['/api/v1/brain/repos/' + ID(50) + '/memories?q=The+harbor+opens+at+six&pageSize=20']: REFUSED }, { memory: { online: true }, unsure: ['online'] }],
     ['there is no Brain here', false, { 'brain path': NO_BRAIN, [RECALL]: NO_BRAIN }, { memory: { here: false, online: true }, unsure: [] }],
     ['its region is not known', true, { [PROBE]: some, [ONLINE]: { out: onlineMemory(1) }, 'project list --json': { out: [] } }, { memory: { online: false }, unsure: ['online'] }, { region: undefined }],
     ['its repository is not connected', true, {}, { memory: { online: false }, unsure: [] }, { repo: 'ada/kite' }],
@@ -201,7 +261,8 @@ describe('an opened memory', () => {
   ])('says where it is, and where that is not known: %s', async (_, isHere, replies, expected, place = {}, vars = {}) => {
     s = stand(root, {}, vars);
     vi.spyOn(s.page, 'repos').mockResolvedValue([{ dir: join(root, 'harbor'), shared: join(root, 'harbor', '.git'), name: 'Ada/Harbor' }]);
-    s.entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, 'brain path': { out: join(root, 'data', 'repos', 'gh', 'ada', 'harbor') }, [RECALL]: { out: { facts: isHere ? [local(1)] : [] } }, ...replies });
+    s.entire.answer({ 'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, 'brain path': { out: join(root, 'data', 'repos', 'gh', 'ada', 'harbor') }, [RECALL]: { out: { facts: isHere ? [local(1)] : [] } },
+      ['/api/v1/brain/repos/' + ID(50) + '/memories?q=The+harbor+opens+at+six&pageSize=20']: { out: { items: [] } }, ...replies });
     s.page.brain.learn([isHere ? localMemory(local(1), REPO)[0]! : memory({ here: false })], { repo: REPO, id: ID(50), region: 'us', ...place });
     expect((await open()).value).toMatchObject(expected);
     // The words of one that is only here stay here.
