@@ -45,12 +45,16 @@ const rows = () => list?.value?.rows ?? [];
 const top = () => needing(rows(), owed());
 
 async function load(review, again) {
-  const query = new URLSearchParams({ ...(review ?? {}), ...(again ? { again: 1 } : {}) });
+  // Entire is asked about each review of a group only once somebody opened it.
+  const groups = [...opened];
+  const query = new URLSearchParams({ ...(review ?? (groups.length ? { groups } : {})), ...(again ? { again: 1 } : {}) });
   const asks = review ? keyOf(review) : '';
   try {
     const got = await api('/api/entire/' + (review ? 'review' : 'reviews') + (query.size ? '?' + query : ''));
     // Two questions at once can be answered in the wrong order.
     if ((review ? reviews.get(asks) : list)?.at > (got.at ?? Infinity)) return;
+    // One asked for before a group was opened knows nothing of it, and the next is on its way.
+    if (!review && [...opened].some((id) => !groups.includes(id))) return;
     if (review) reviews.set(asks, got); else list = got;
     failed.delete(asks);
   } catch (e) {
@@ -128,9 +132,19 @@ function waiting(of) {
     text: '\u00b7 ' + n + (n === 1 ? ' waits' : ' wait') + ' for your approval' }) : null;
 }
 
-function showUpdates() {
-  opened.add('updates');
+const looking = (id) => (list.asking && opened.has(id) && rows().some((r) => r.group === id && r.approval === null)
+  ? h('span', { class: 'muted', text: '\u00b7 still looking' }) : null);
+
+function openGroup(id) {
+  opened.add(id);
+  // Until the server answers that it looks at them.
+  list = { ...list, asking: true };
   paint();
+  load(null);
+}
+
+function showUpdates() {
+  openGroup('updates');
   const head = parts.body.querySelector('[data-k="g:updates"]');
   head.focus({ preventScroll: true });
   head.scrollIntoView({ block: 'start' });
@@ -145,14 +159,16 @@ function topHead({ title, updates }) {
 
 function group({ id, title, rows: of, open }, on) {
   if (id === 'progress' && !of.length && !words.trim()) return null;
+  // While a search says what is shown, a press starts no look.
   const toggle = () => {
-    if (opened.has(id)) opened.delete(id); else opened.add(id);
-    paint();
+    if (!open && !words.trim()) return openGroup(id);
+    opened.delete(id);
+    return paint();
   };
   const count = h('span', { class: 'muted num', tip: 'Reviews in this group', text: String(of.length) });
   const button = () => h('button', { type: 'button', tip: open ? 'Hide these' : 'Show these', 'data-k': 'g:' + id, 'aria-expanded': String(open),
     onclick: toggle },
-    h('span', null, title + ' ', count, ' ', waiting(of)), h('span', { class: 'spacer' }), icon('down', 's'));
+    h('span', null, title + ' ', count, ' ', waiting(of), looking(id)), h('span', { class: 'spacer' }), icon('down', 's'));
   const head = h('h2', { class: 'en-h' }, id === 'progress' ? [title + ' ', count] : button());
   return h('section', { class: 'en-group' }, head, open ? of.map((r) => row({ row: r, approval: r.approval }, on === keyOf(r))) : null,
     open && !of.length ? h('p', { class: 'en-note muted', text: words.trim() ? 'Nothing matches here.' : 'None.' }) : null);
@@ -163,7 +179,7 @@ function listBody() {
   if (!list?.value) return [note, !list || list.asking ? h('div', null, skRow(), skRow(), skRow()) : null];
   const need = top();
   const on = current && keyOf(current);
-  const says = needsHead(rows(), need.length, list.asking);
+  const says = needsHead(rows(), need.length, list.asking, opened, !!words.trim());
   return [note,
     ...list.value.failed.map((f) => h('p', { class: 'en-trouble note-l', text: 'Could not ask about ' + f.project + ': ' + f.text })),
     h('section', { class: 'en-group en-top', 'aria-label': 'Needs you' }, topHead(says),
@@ -289,7 +305,7 @@ window.addEventListener('popstate', () => {
   if (parts) show();
 });
 onRedraw('entire', (part) => {
-  if (part === 'reviews') load(null);
+  if (part === 'reviews' && parts) load(null);
   else if (current && part === 'review/' + keyOf(current)) load(current);
 });
 onRedraw('inbox', paint);
@@ -302,9 +318,8 @@ start({
   open(host) {
     const tab = TABS.find((t) => t.id === where().args[0])?.tab;
     if (tab) {
-      // The reviews are loaded on every tab: the count on their tab is theirs, and they say whether Brain asks online.
-      other ??= tab(host, TABS, () => list);
-      return Promise.all([load(null), other.load()]);
+      other ??= tab(host, TABS);
+      return other.load();
     }
     if (!parts) build(host);
     current = reviewOf(where().args);

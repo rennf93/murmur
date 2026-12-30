@@ -1,7 +1,7 @@
 /* The Agents tab: whether the agents record and remember, per repository of the last week, and the sessions of the last month. */
 import { api } from './api.js';
 import { h, icon, skRow } from './dom.js';
-import { askedSays as askedCell, headline, inSays, marksSay, memoriesSays, ordered, percent, waitingSays } from './entire-agents.js';
+import { ASKING, askedSays as askedCell, headline, inSays, marksSay, memoriesSays, ordered, percent, waitingSays } from './entire-agents.js';
 import { askedSays, banner, headOf, tabLinks } from './entire-head.js';
 import { shortRepo } from './entire-memories.js';
 import { nameOf, timeEl } from './format.js';
@@ -12,7 +12,11 @@ import { onRedraw } from './state.js';
 const PAGE = 20;
 const COLUMNS = ['Repository', 'Commits', 'With checkpoint', 'Waiting', 'New memories', 'Brain asked'];
 
+const muted = (text) => (text === ASKING ? h('span', { class: 'muted', text }) : text);
+
 function repoRows(r) {
+  const waits = waitingSays(r);
+  const asked = askedCell(r);
   const cell = (i, mark, ...value) => h('td', { 'data-l': COLUMNS[i], class: mark && r.marks.includes(mark) ? 'en-marked' : null },
     mark && r.marks.includes(mark) ? [icon('alert', 's'), h('span', { class: 'sr-only', text: 'Needs a look: ' })] : null, value);
   return h('tbody', null,
@@ -21,9 +25,10 @@ function repoRows(r) {
         r.marks.length ? h('span', { class: 'badge waiting', text: 'Needs a look', tip: 'The sentence below says why' }) : null),
       cell(1, null, String(r.commits)),
       cell(2, r.marks.includes('setup') ? 'setup' : 'checkpoints', h('span', { tip: r.recorded + ' of ' + r.commits, text: percent(r) })),
-      cell(3, 'waiting', h('span', { tip: r.upload === 'off' ? 'Uploading checkpoints is off for this project' : null, text: waitingSays(r) })),
-      cell(4, 'memories', memoriesSays(r.memories)),
-      cell(5, null, askedCell(r) ?? timeEl(r.asked))),
+      cell(3, 'waiting', h('span', { class: waits === ASKING ? 'muted' : null, tip: r.upload === 'off' ? 'Uploading checkpoints is off for this project' : null,
+        text: waits })),
+      cell(4, 'memories', muted(memoriesSays(r.memories, r.asking))),
+      cell(5, null, asked === null ? timeEl(r.asked) : muted(asked))),
     r.marks.length ? h('tr', { class: 'en-note-row' }, h('td', { colspan: String(COLUMNS.length) },
       h('span', { text: marksSay(r) }))) : null);
 }

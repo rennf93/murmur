@@ -25,6 +25,7 @@ import { paintWaiting, wirePill } from './waiting.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
 import { watchNotices } from './notices.js';
+import { watchPresses, whenCalm } from './calm.js';
 import { enter, linkCode, lostKey, returned, signedIn, signinError, takeCode, trade } from './signin.js';
 
 /** The page of this document: { id, parent, open(host, args), refresh(), up(), wire(), every, asks }. */
@@ -107,7 +108,7 @@ function wireSignin() {
   });
   window.addEventListener('hashchange', () => { const code = takeCode(); if (code) enter(code); });
 }
-const refresh = () => { if (key && !signedOut()) page.refresh(); };
+const refresh = () => whenCalm(() => { if (key && !signedOut()) page.refresh(); });
 function startTimers() {
   setInterval(refreshTimes, 30000);
   setInterval(() => { if (key && !document.hidden) { if (!roundRanLately()) loadStatus().catch(() => {}); refresh(); } }, 10000);
@@ -132,6 +133,7 @@ export function start(it) {
   onRedraw('list', () => { setCount(state.inbox ? state.inbox.unreadTotal : 0); paintWaiting(); });
   onRedraw('health', () => setProblems(problems()));
   watchNotices();
+  watchPresses();
   grabElements();
   if (page.id !== 'missing') lsSet('murmur-page', page.parent || page.id);
   hydrateIcons(document);

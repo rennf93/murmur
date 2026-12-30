@@ -3,6 +3,7 @@ import { el } from './dom.js';
 import { redraw, state } from './state.js';
 import { KEPT, api, key } from './api.js';
 import { ROOT } from './links.js';
+import { whenCalm } from './calm.js';
 import { noteMessage, reloadAll, setStale, streamRound, threadCount } from './store.js';
 import { relink } from './thread-head.js';
 import { refreshDeliveries, showEdit, showLive, syncThread } from './cards.js';
@@ -28,7 +29,8 @@ export function connectSSE() {
   if (!state.stale) setConn('connecting');
   es = new EventSource(ROOT + 'api/stream?t=' + encodeURIComponent(key));
   es.onopen = () => { setConn('live'); if (state.stale) { setStale(false); dropKept(); reloadAll(); syncThread(); refreshDeliveries(); redraw('page'); } };
-  es.addEventListener('message', (ev) => {
+  const on = (type, fn) => es.addEventListener(type, (ev) => whenCalm(() => fn(ev)));
+  on('message', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
@@ -39,7 +41,7 @@ export function connectSSE() {
     streamRound();
   });
   // Not redrawn as a message: the map and the overview count and animate those.
-  es.addEventListener('change', (ev) => {
+  on('change', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     noteMessage(m);
@@ -47,7 +49,7 @@ export function connectSSE() {
     if (state.thread && m.threadId === state.thread.id) showEdit(m);
     streamRound();
   });
-  es.addEventListener('entire', (ev) => {
+  on('entire', (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch (_) { return; }
     redraw('entire', m.part);
