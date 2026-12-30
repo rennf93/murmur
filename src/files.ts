@@ -1,6 +1,6 @@
 // Files and pictures on a message: what one is, where its content is kept, and how it travels in pieces.
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MurmurClient } from './client.js';
 import { MurmurError } from './protocol.js';
@@ -94,8 +94,10 @@ export function clearOld(dir: string, before: number, which: (name: string) => b
   }
   for (const name of names.filter(which)) {
     const path = join(dir, name);
-    if (statSync(path).mtimeMs < before) {
-      unlinkSync(path);
+    // Another command or session sweeps the same folder: a file that is gone already is no error.
+    const found = statSync(path, { throwIfNoEntry: false });
+    if (found !== undefined && found.mtimeMs < before) {
+      rmSync(path, { force: true });
     }
   }
 }

@@ -25,45 +25,86 @@ export function sortOut(have, files) {
   }
   return { take, said };
 }
-/** What a picture is drawn as, or null where it goes up as it is. A PNG is left alone unless it is large or has EXIF. */
-export function redrawTo(png, width, height, exif) {
+/** What a picture is drawn as, or null where it goes up as it is. `keeps` is the type of a PNG or WebP: those are left
+    alone unless they are large or hold what a camera wrote. */
+export function redrawTo(keeps, width, height, exif) {
   const by = Math.min(1, SIDE_MAX / Math.max(width, height));
-  if (png && by === 1 && !exif) return null;
-  return { type: png ? 'image/png' : 'image/jpeg', width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)) };
+  if (keeps && by === 1 && !exif) return null;
+  return { type: keeps || 'image/jpeg', width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)) };
 }
 const starts = (bytes, text, at = 0) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
-export function hasExif(bytes) {
-  for (let at = 8; at + 8 <= bytes.length; at += 12 + new DataView(bytes.buffer, bytes.byteOffset + at).getUint32(0)) {
-    if (starts(bytes, 'eXIf', at + 4)) return true;
+const FIRST = [['jpeg', '\xff\xd8\xff'], ['png', '\x89PNG'], ['webp', 'WEBP', 8], ['gif', 'GIF8'], ['ftyp', 'ftyp', 4], ['tiff', 'II*\0'], ['tiff', 'MM\0*']];
+/** What a file is by its first bytes, or ''. */
+const kindOf = (head) => FIRST.find(([, text, at]) => starts(head, text, at))?.[0] || '';
+// The brands of a still HEIF or AVIF picture; any other `ftyp` file is a video or a sound.
+const STILL = /^(heic|heix|heim|heis|mif1|avif|avis)$/;
+/** Whether `is(name, where its data starts)` holds for a chunk of a PNG or a WebP. */
+function someChunk(bytes, webp, is) {
+  for (let at = webp ? 12 : 8; at + 8 <= bytes.length;) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset + at + (webp ? 4 : 0)).getUint32(0, webp);
+    const name = String.fromCharCode(...bytes.subarray(at + (webp ? 0 : 4), at + (webp ? 4 : 8)));
+    if (is(name, at + 8)) return true;
+    at += webp ? 8 + size + (size & 1) : 12 + size;
   }
   return false;
 }
-async function draw(bitmap, to) {
+/** Whether a PNG, WebP or GIF holds EXIF or XMP, where the place a picture was taken is written. */
+export function hasExif(bytes) {
+  const kind = kindOf(bytes);
+  if (kind === 'gif') {
+    for (let at = bytes.indexOf(88); at >= 0; at = bytes.indexOf(88, at + 1)) if (starts(bytes, 'XMP DataXMP', at)) return true;
+    return false;
+  }
+  if (kind === 'webp') return someChunk(bytes, true, (name) => name === 'EXIF' || name === 'XMP ');
+  return someChunk(bytes, false, (name, at) => name === 'eXIf'
+    || (/^[izt](TXt|EXt)$/.test(name) && (starts(bytes, 'XML:com.adobe.xmp', at) || starts(bytes, 'Raw profile type', at))));
+}
+const moves = (bytes, kind) => kind === 'gif' || someChunk(bytes, kind === 'webp', (name) => name === (kind === 'webp' ? 'ANIM' : 'acTL'));
+function opaque(ctx, { width, height }) {
+  const { data } = ctx.getImageData(0, 0, width, height);
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return false;
+  return true;
+}
+async function draw(bitmap, to, jpeg) {
   const canvas = h('canvas', { width: to.width, height: to.height });
   const ctx = canvas.getContext('2d');
-  // A JPEG has no transparency: what was clear would come out black.
-  if (to.type === 'image/jpeg') { ctx.fillStyle = 'white'; ctx.fillRect(0, 0, to.width, to.height); }
   ctx.drawImage(bitmap, 0, 0, to.width, to.height);
-  const blob = await new Promise((done) => canvas.toBlob(done, to.type, 0.9));
+  // A JPEG has no transparency: a picture with something clear in it becomes a PNG.
+  const type = to.type === 'image/jpeg' && !jpeg && !opaque(ctx, to) ? 'image/png' : to.type;
+  const blob = await new Promise((done) => canvas.toBlob(done, type, 0.9));
   if (!blob) throw new Error('no picture');
   return blob;
 }
-/** What goes up for a chosen file: { blob, name, note? }. */
+const ENDING = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
+// The name follows what the canvas made: Safari makes a PNG where a WebP was asked for.
+const nameAs = (name, type) => (type === 'image/jpeg' && /\.jpe?g$/i.test(name) ? name : name.replace(/\.[^.]*$/, '') + ENDING[type]);
+/** What goes up for a chosen file: { blob, name, note?, place? }. `place` marks what may still say where it was taken:
+    'failed' could not be redrawn, 'kept' is never redrawn. */
 export async function prepare(file) {
   const as = { blob: file, name: file.name };
-  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-  const png = starts(head, '\x89PNG');
-  if (starts(head, 'GIF8') || (!png && !isPhoto(file))) return as;
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const kind = kindOf(head);
+  const brand = kind === 'ftyp' ? String.fromCharCode(...head.subarray(8, 12)) : '';
+  const photo = isPhoto(file);
+  if (kind === 'ftyp' ? !STILL.test(brand) && !photo : !kind && (file.type.startsWith('video/') || /\.(mp4|mov|m4v|3gp)$/i.test(file.name))) {
+    return { ...as, place: 'kept' };
+  }
+  if (!kind && !photo) return as;
+  // Only a PNG, WebP or GIF can be seen to hold nothing; everything else may.
+  let data = true;
   try {
-    const exif = png && hasExif(new Uint8Array(await file.arrayBuffer()));
+    const all = kind === 'png' || kind === 'webp' || kind === 'gif' ? new Uint8Array(await file.arrayBuffer()) : null;
+    if (all) data = hasExif(all);
+    // A moving picture would come out as its first frame.
+    if (brand === 'avis' || (all && moves(all, kind))) return data ? { ...as, place: 'kept' } : as;
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const to = redrawTo(png, bitmap.width, bitmap.height, exif);
-    const blob = to ? await draw(bitmap, to) : file;
+    const to = redrawTo(kind === 'png' || kind === 'webp' ? 'image/' + kind : null, bitmap.width, bitmap.height, data);
+    const blob = to ? await draw(bitmap, to, kind === 'jpeg') : file;
     bitmap.close();
-    const ending = !to ? null : png ? '.png' : /\.jpe?g$/i.test(file.name) ? null : '.jpg';
-    return { blob, name: ending ? file.name.replace(/\.[^.]*$/, '') + ending : file.name };
+    return to ? { blob, name: nameAs(file.name, blob.type) } : as;
   } catch (_) {
-    return { ...as, note: file.name + ' could not be redrawn: it keeps what the camera wrote into it, the place included.' };
+    if (!data) return as;
+    return { ...as, place: 'failed', note: file.name + ' could not be redrawn: it keeps what the camera wrote into it, the place included.' };
   }
 }
 
@@ -79,7 +120,7 @@ async function upload(item) {
   try {
     if (item.file) {
       const ready = await prepare(item.file);
-      Object.assign(item, { blob: ready.blob, name: ready.name, size: ready.blob.size, note: ready.note, file: null });
+      Object.assign(item, { blob: ready.blob, name: ready.name, size: ready.blob.size, note: ready.note, place: ready.place, file: null });
     }
     // Taken off meanwhile: it is not sent up.
     if (!live.has(item.key)) return;
@@ -165,9 +206,10 @@ export function makeTray(changed) {
     names: () => items.map((x) => (x.name.includes('@') ? '`' + x.name + '`' : x.name)).join(', '),
     ids: () => items.map((x) => x.id),
     secrets: () => items.filter((x) => x.secret).map((x) => x.name),
+    placed: () => items.filter((x) => x.place),
     why: () => (items.some((x) => x.busy) ? 'A file is still going up' : items.some((x) => x.error) ? 'A file did not go up: try again or take it off' : ''),
     remove: (id) => { const item = items.find((x) => x.id === id); if (item) takeOff(item); },
-    save: () => items.map(({ key, id, name, type, size, secret }) => ({ key, id, name, type, size, secret })),
+    save: () => items.map(({ key, id, name, type, size, secret, place }) => ({ key, id, name, type, size, secret, place })),
     load: (kept) => {
       const gone = [];
       items = (kept || []).flatMap((x) => {
@@ -194,7 +236,9 @@ function mark(zone) {
 }
 function target(e) {
   const zone = (e.target.closest ? e.target : e.target.parentElement)?.closest(ZONES);
-  const add = boxes.get(zone?.querySelector('textarea.attaches'));
+  const body = zone?.querySelector('textarea.attaches');
+  // A window whose message is leaving is inert: what it took then would be lost with it.
+  const add = body && !body.closest('[inert]') && boxes.get(body);
   return add ? { zone, add } : null;
 }
 const carries = (e) => [...e.dataTransfer?.types || []].includes('Files');

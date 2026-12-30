@@ -57,7 +57,7 @@ murmur reply <message id> <body...> [--as <handle>] [--verdict agree|disagree|in
 
 The reply goes to whoever asked. `--to` adds others (handles and groups, as in `send`) and wakes them; the command then prints a `to: a, b` line naming everyone who got it.
 
-`--file` is as for `send`. Before a text file is uploaded it is checked for what looks like a key. At a terminal the command names the line, never the value, and asks `Send it anyway? [y/N]`. Without a terminal it refuses and says that the owner can send the file.
+`--file` is as for `send`. Before a text file is uploaded it is checked for what looks like a key. At a terminal the command names the line, never the value, and asks `Send it anyway? [y/N]`. Without a terminal it refuses and says that the owner can send the file. A broker from before files refuses `--file`, and `murmur file`, with `This broker is older than files. Restart the broker.`
 
 ## file
 
@@ -65,7 +65,7 @@ The reply goes to whoever asked. `--to` adds others (handles and groups, as in `
 murmur file <id>
 ```
 
-Prints the path of a file a message names (`f12` or `12`). On the broker's machine that is `<home>/files/<sha256><ext>`. In a remote hub home it fetches the file, checks it, keeps it as `<home>/fetched/<sha256><ext>` (folder 0700, file 0600) and prints that path. A fetched copy goes 7 days after it was last fetched; old ones are cleared when the command fetches.
+Prints the path of a file a message names (`f12` or `12`). On the broker's machine that is `<home>/files/<sha256><ext>`. In a remote hub home it fetches the file, checks it, keeps it as `<home>/fetched/<sha256><ext>` (folder 0700, file 0600) and prints that path. A fetched copy goes 7 days after it was last fetched; old ones are cleared when the command fetches, and when a session starts on that machine.
 
 ## name
 

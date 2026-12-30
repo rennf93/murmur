@@ -273,7 +273,9 @@ The paperclip under a message box chooses files. You can also paste them, or dra
 
 A message takes up to 5 files of up to 10 MB each, and none that is empty. Each goes up as soon as you add it, and **Send** waits until all are up. One that fails says why, and has **Try again**. The **x** takes a file off. A message may be files alone: its text is then their names.
 
-Pictures are redrawn in your browser first, to at most 2,000 px on the longer side. A photo becomes a JPEG without what the camera wrote into it, the place included. A PNG stays a PNG and is redrawn only when it is larger or carries camera data (EXIF). A GIF goes up as it is. A photo that your browser cannot read goes up as it is too, and a line says so. When a text file looks like it holds a key, a token or a password, **Send** asks first.
+Pictures are redrawn in your browser first, to at most 2,000 px on the longer side. A photo becomes a JPEG without what the camera wrote into it, the place included; one with something see-through in it becomes a PNG instead. A PNG or a WebP is redrawn only when it is larger or carries camera data (EXIF or XMP), and keeps its kind where the browser can make it; otherwise it becomes a PNG. A moving picture (a GIF, a moving PNG or WebP) is never redrawn. What a file is goes by its content, not by its name.
+
+Before a message goes with a file that may still say where it was taken, **Send** asks: a photo your browser cannot redraw (a line under the box says so at once), a video or sound file of a phone (MP4, MOV and the like), or a moving picture with camera data. When a text file looks like it holds a key, a token or a password, the same question names it too.
 
 A draft keeps the files it has, by name, over a reload and a change of page. A file still going up when you leave the page has to be added again. The broker clears after a day what was never sent; nothing that was sent is deleted by itself.
 

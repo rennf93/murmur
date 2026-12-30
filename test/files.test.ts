@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -62,6 +62,8 @@ describe('keeping and fetching', () => {
     for (const name of ['old', 'new', 'kept']) writeFileSync(join(dir, name), 'x');
     utimesSync(join(dir, 'old'), new Date(1000), new Date(1000));
     utimesSync(join(dir, 'kept'), new Date(1000), new Date(1000));
+    // Listed but not there, as when another sweep has just taken it.
+    symlinkSync(join(dir, 'taken'), join(dir, 'gone'));
     clearOld(dir, 2000, (name) => name !== 'kept');
     expect(['old', 'new', 'kept'].map((name) => existsSync(join(dir, name)))).toEqual([false, true, true]);
     clearOld(join(dir, 'none'), 2000, () => true);

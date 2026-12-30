@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Fake, fakeBrowser } from './fixtures/dom.js';
+import { type Fake, FakeResizeObserver, fakeBrowser } from './fixtures/dom.js';
 
 // Files on the dashboard: what a box takes, what goes up, what a send carries, and how a message shows them.
 const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
@@ -9,6 +9,19 @@ const bytes = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(text, (
 const file = (name: string, type: string, content: string | number = 'abc'): File =>
   new File([typeof content === 'number' ? new Uint8Array(content) : bytes(content)], name, { type });
 const chunk = (type: string): string => '\0\0\0\0' + type + '\0\0\0\0';
+// Small files built by hand: nothing here is anybody's photo.
+const u32 = (n: number, little = false): string => {
+  const b = [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  return String.fromCharCode(...(little ? b.reverse() : b));
+};
+const png = (...chunks: Array<[string, string?]>): string => PNG + [['IHDR'], ...chunks].map(([type, data = '']) => u32(data!.length) + type + data + 'crc!').join('');
+const webp = (...chunks: Array<[string, string?]>): string => {
+  const body = [['VP8 ', 'x'], ...chunks].map(([type, data = '']) => type + u32(data!.length, true) + data + (data!.length % 2 ? '\0' : '')).join('');
+  return 'RIFF' + u32(body.length + 4, true) + 'WEBP' + body;
+};
+const JPEG = '\xff\xd8\xff\xe1';
+const boxed = (brand: string): string => u32(24) + 'ftyp' + brand + '\0\0\0\0';
+const XMP = 'XML:com.adobe.xmp\0<x/>';
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)); };
 
 afterEach(() => {
@@ -17,7 +30,7 @@ afterEach(() => {
   vi.doUnmock(new URL('../dashboard/windows.js', import.meta.url).pathname);
 });
 
-interface Item { id: number; name: string; type: string; size: number; secret?: boolean; key?: string }
+interface Item { id: number; name: string; type: string; size: number; secret?: boolean; place?: string; key?: string }
 interface Tray {
   node: Fake; input: Fake & { files: File[] }; button: Fake; add: (files: File[]) => Promise<unknown>;
   count: () => number; names: () => string; why: () => string; save: () => Item[]; load: (kept?: object[]) => void; remove: (id: number) => void;
@@ -61,19 +74,24 @@ async function browser(answer?: (path: string, sent: Sent[]) => Answer | Promise
     const status = got.status ?? 200;
     return { ok: status === 200, status, json: async () => got.body, arrayBuffer: async () => bytes('abc').buffer };
   });
-  const drawn: Array<{ width: number; height: number; type: string; filled: boolean }> = [];
+  const drawn: Array<{ width: number; height: number; type: string }> = [];
   const create = document.createElement.bind(document);
   Object.assign(document, {
     createElement: (tag: string) => {
       const node = create(tag) as unknown as Fake;
       if (tag !== 'canvas') return node;
-      let filled = false;
+      let clear = false;
       return Object.assign(node, {
-        getContext: () => ({ fillRect: () => { filled = true; }, drawImage: () => {} }),
+        getContext: () => ({
+          drawImage: (bitmap: { clear: boolean }) => { clear = bitmap.clear; },
+          getImageData: () => ({ data: [0, 0, 0, 255, 0, 0, 0, clear ? 0 : 255] }),
+        }),
         toBlob: (done: (b: Blob | null) => void, type: string) => {
           const width = Number(node.attrs.width);
-          drawn.push({ width, height: Number(node.attrs.height), type, filled });
-          done(width === 13 ? null : new Blob([bytes(type === 'image/png' ? PNG : 'jpeg')], { type }));
+          drawn.push({ width, height: Number(node.attrs.height), type });
+          // 13 px wide: the canvas makes nothing. 14 px: a browser that cannot make a WebP makes a PNG.
+          const made = width === 14 ? 'image/png' : type;
+          done(width === 13 ? null : new Blob([bytes(made === 'image/png' ? PNG : 'jpeg')], { type: made }));
         },
       });
     },
@@ -82,7 +100,7 @@ async function browser(answer?: (path: string, sent: Sent[]) => Answer | Promise
   vi.stubGlobal('createImageBitmap', async (f: File) => {
     const size = /(\d+)x(\d+)/.exec(f.name);
     if (!size) throw new Error('cannot decode');
-    return { width: Number(size[1]), height: Number(size[2]), close: () => {} };
+    return { width: Number(size[1]), height: Number(size[2]), clear: f.name.includes('clear'), close: () => {} };
   });
   const { state } = await load<{ state: Record<string, unknown> }>('state.js');
   const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
@@ -126,40 +144,69 @@ describe('what a box takes', () => {
 });
 
 describe('a picture before it goes up', () => {
-  it.each<[string, boolean, number, number, boolean, object | null]>([
-    ['a small PNG', true, 2000, 500, false, null],
-    ['a small PNG with EXIF', true, 100, 50, true, { type: 'image/png', width: 100, height: 50 }],
-    ['a large PNG', true, 4000, 1000, false, { type: 'image/png', width: 2000, height: 500 }],
-    ['a small photo, never larger than it was', false, 800, 600, false, { type: 'image/jpeg', width: 800, height: 600 }],
-    ['a large photo on its side', false, 3000, 4000, false, { type: 'image/jpeg', width: 1500, height: 2000 }],
-    ['a strip', false, 9000, 1, false, { type: 'image/jpeg', width: 2000, height: 1 }],
-  ])('%s', async (_, png, width, height, exif, to) => {
+  it.each<[string, string | null, number, number, boolean, object | null]>([
+    ['a small PNG', 'image/png', 2000, 500, false, null],
+    ['a small PNG with EXIF', 'image/png', 100, 50, true, { type: 'image/png', width: 100, height: 50 }],
+    ['a large PNG', 'image/png', 4000, 1000, false, { type: 'image/png', width: 2000, height: 500 }],
+    ['a large WebP', 'image/webp', 4000, 1000, false, { type: 'image/webp', width: 2000, height: 500 }],
+    ['a small photo, never larger than it was', null, 800, 600, false, { type: 'image/jpeg', width: 800, height: 600 }],
+    ['a large photo on its side', null, 3000, 4000, false, { type: 'image/jpeg', width: 1500, height: 2000 }],
+    ['a strip', null, 9000, 1, false, { type: 'image/jpeg', width: 2000, height: 1 }],
+  ])('%s', async (_, keeps, width, height, exif, to) => {
     await browser();
-    const { redrawTo } = await load<{ redrawTo: (png: boolean, w: number, h: number, exif: boolean) => object | null }>('attach.js');
-    expect(redrawTo(png, width, height, exif)).toEqual(to);
+    const { redrawTo } = await load<{ redrawTo: (keeps: string | null, w: number, h: number, exif: boolean) => object | null }>('attach.js');
+    expect(redrawTo(keeps, width, height, exif)).toEqual(to);
   });
 
-  it.each<[string, File, string, object[]]>([
-    ['a photo becomes a JPEG', file('a-4000x2000.heic', ''), 'a-4000x2000.jpg', [{ width: 2000, height: 1000, type: 'image/jpeg', filled: true }]],
-    ['a JPEG keeps its ending', file('a-10x10.jpeg', 'image/jpeg'), 'a-10x10.jpeg', [{ width: 10, height: 10, type: 'image/jpeg', filled: true }]],
-    ['a PNG with EXIF stays PNG', file('a-10x10.PNG', 'image/png', PNG + chunk('IHDR') + chunk('eXIf')), 'a-10x10.png', [{ width: 10, height: 10, type: 'image/png', filled: false }]],
-    ['a small PNG is left alone', file('a-10x10.png', 'image/png', PNG + chunk('IHDR')), 'a-10x10.png', []],
-    ['a GIF is never touched', file('a-9000x9.png', 'image/png', 'GIF89a'), 'a-9000x9.png', []],
-    ['a drawing is a file like any other', file('a-9x9.svg', 'image/svg+xml'), 'a-9x9.svg', []],
-    ['any other file', file('a.txt', 'text/plain'), 'a.txt', []],
-  ])('%s', async (_, given, name, drawn) => {
+  // The name given, the browser's type, the first bytes; then the name that goes up, what it was drawn as, and the mark.
+  it.each<[string, string, string, string, string, string[], string?]>([
+    ['a photo becomes a JPEG', 'a-4000x2000.heic', '', 'abc', 'a-4000x2000.jpg', ['image/jpeg']],
+    ['a JPEG keeps its ending', 'a-10x10.jpeg', 'image/jpeg', 'abc', 'a-10x10.jpeg', ['image/jpeg']],
+    ['a JPEG by its bytes, with no ending and no type', 'IMG-10x10', '', JPEG, 'IMG-10x10.jpg', ['image/jpeg']],
+    ['a HEIC by its bytes, named as anything', 'x-10x10.bin', '', boxed('heic'), 'x-10x10.jpg', ['image/jpeg']],
+    ['a TIFF by its bytes', 'x-10x10', '', 'MM\0*', 'x-10x10.jpg', ['image/jpeg']],
+    ['a see-through picture is never a JPEG', 'clear-10x10.heic', 'image/heic', boxed('mif1'), 'clear-10x10.png', ['image/png']],
+    ['a PNG with EXIF stays PNG', 'a-10x10.PNG', 'image/png', png(['eXIf']), 'a-10x10.png', ['image/png']],
+    ['a PNG with XMP', 'a-10x10.png', '', png(['iTXt', XMP]), 'a-10x10.png', ['image/png']],
+    ['a PNG with a raw profile', 'a-10x10.png', '', png(['tEXt', 'Raw profile type exif\0']), 'a-10x10.png', ['image/png']],
+    ['a small PNG is left alone', 'a-10x10.png', 'image/png', png(['tEXt', 'Comment\0hi']), 'a-10x10.png', []],
+    ['a small WebP is left alone', 'a-10x10.webp', 'image/webp', webp(), 'a-10x10.webp', []],
+    ['a WebP with EXIF', 'a-10x10.webp', 'image/webp', webp(['EXIF', 'where']), 'a-10x10.webp', ['image/webp']],
+    ['a WebP with XMP', 'a-10x10.webp', '', webp(['XMP ', '<x/>']), 'a-10x10.webp', ['image/webp']],
+    ['a large WebP', 'a-4000x10.webp', '', webp(), 'a-4000x10.webp', ['image/webp']],
+    ['a WebP the browser makes a PNG of', 'a-14x10.webp', '', webp(['EXIF']), 'a-14x10.png', ['image/webp']],
+    ['a GIF is never touched', 'a-9000x9.png', 'image/png', 'GIF89a', 'a-9000x9.png', []],
+    ['a GIF with XMP', 'a.gif', 'image/gif', 'GIF89a!X..!\xff\x0bXMP DataXMP<x/>', 'a.gif', [], 'kept'],
+    ['a moving PNG', 'a-9x9.png', '', png(['acTL']), 'a-9x9.png', []],
+    ['a moving PNG with EXIF', 'a-9x9.png', '', png(['acTL'], ['eXIf']), 'a-9x9.png', [], 'kept'],
+    ['a moving WebP', 'a-9x9.webp', '', webp(['ANIM']), 'a-9x9.webp', []],
+    ['a moving WebP with EXIF', 'a-9x9.webp', '', webp(['ANIM'], ['EXIF']), 'a-9x9.webp', [], 'kept'],
+    ['a moving AVIF', 'a-9x9.avif', 'image/avif', boxed('avis'), 'a-9x9.avif', [], 'kept'],
+    ['a video, whatever it calls itself', 'notes.txt', 'text/plain', boxed('isom'), 'notes.txt', [], 'kept'],
+    ['a video without that box, by its type', 'clip', 'video/quicktime', 'abc', 'clip', [], 'kept'],
+    ['a video without that box, by its name', 'clip.MOV', '', 'abc', 'clip.MOV', [], 'kept'],
+    ['a drawing is a file like any other', 'a-9x9.svg', 'image/svg+xml', 'abc', 'a-9x9.svg', []],
+    ['any other file', 'a.txt', 'text/plain', 'abc', 'a.txt', []],
+  ])('%s', async (_, givenName, type, content, name, drawn, place) => {
     const page = await browser();
-    const { prepare } = await load<{ prepare: (f: File) => Promise<{ blob: Blob; name: string; note?: string }> }>('attach.js');
+    const { prepare } = await load<{ prepare: (f: File) => Promise<{ blob: Blob; name: string; note?: string; place?: string }> }>('attach.js');
+    const given = file(givenName, type, content);
     const got = await prepare(given);
-    expect([got.name, got.note, page.drawn]).toEqual([name, undefined, drawn]);
+    expect([got.name, got.note, got.place, page.drawn.map((d) => d.type)]).toEqual([name, undefined, place, drawn]);
     expect(got.blob === given).toBe(drawn.length === 0);
   });
 
-  it.each([['that cannot be decoded', 'IMG.jpg'], ['that the canvas cannot make', 'a-13x13.jpg']])('one %s goes up as it is, and it is said', async (_, name) => {
+  it.each<[string, string, string, string | undefined]>([
+    ['a damaged JPEG', 'IMG.jpg', JPEG, 'failed'],
+    ['a HEIC this browser cannot read', 'IMG.heic', boxed('heic'), 'failed'],
+    ['a JPEG the canvas cannot make', 'a-13x13.jpg', JPEG, 'failed'],
+    ['a WebP with EXIF', 'a.webp', webp(['EXIF']), 'failed'],
+    ['a PNG that holds nothing of a camera', 'a.png', png(), undefined],
+  ])('%s that cannot be redrawn goes up as it is, marked if it may say where', async (_, name, content, place) => {
     const b = await box();
-    await b.m.attach.add([file(name, 'image/jpeg')]);
-    expect(b.m.attach.node.textContent).toContain(name + ' could not be redrawn: it keeps what the camera wrote into it, the place included.');
-    expect(b.uploads()).toHaveLength(1);
+    await b.m.attach.add([file(name, '', content)]);
+    const said = name + ' could not be redrawn: it keeps what the camera wrote into it, the place included.';
+    expect([b.m.attach.save()[0]!.place, b.m.attach.node.textContent.includes(said), b.uploads().length]).toEqual([place, !!place, 1]);
   });
 
   it('is not sent up when it is still over 10 MB after all', async () => {
@@ -214,6 +261,53 @@ describe('the files of a box', () => {
     await b.m.send();
     expect(b.said.asked).toEqual([expect.objectContaining({ text: 'key.txt, key2.txt look like they hold a key, token or password.' })]);
     expect([b.sent.filter((s) => s.path === 'api/send').length, b.m.attach.count()]).toEqual([sends, yes ? 0 : 2]);
+  });
+
+  const HEIC = (): File => file('photo.heic', '', boxed('heic'));
+  const CLIP = (): File => file('clip.mov', 'video/quicktime', boxed('qt  '));
+  const KEPT = ' keeps what the camera wrote into it, the place included.';
+  it.each<[string, () => File[], string, string]>([
+    ['a photo that could not be redrawn', () => [HEIC()], 'Send the place too?', 'photo.heic could not be redrawn. It' + KEPT + ' Send it?'],
+    ['a video', () => [CLIP()], 'Send the place too?', 'clip.mov' + KEPT + ' Send it?'],
+    ['a key and two places, in one question', () => [file('key.txt', 'text/plain'), HEIC(), CLIP()], 'Send a key, and the place too?',
+      'key.txt looks like it holds a key, token or password. photo.heic could not be redrawn. It' + KEPT + ' clip.mov' + KEPT + ' Send them?'],
+  ])('ask before the place goes: %s', async (_, files, title, text) => {
+    const b = await box();
+    b.said.yes = false;
+    b.m.body.type('Look');
+    await b.m.attach.add(files());
+    // The mark comes back with the draft.
+    b.m.load(b.m.save());
+    await b.m.send();
+    expect(b.said.asked).toEqual([expect.objectContaining({ title, text })]);
+    expect([b.sent.filter((s) => s.path === 'api/send').length, b.jobs.taken.length, b.m.attach.count(), b.m.body.value]).toEqual([0, 0, files().length, 'Look']);
+    b.said.yes = true;
+    await b.m.send();
+    expect(b.sent.filter((s) => s.path === 'api/send')).toHaveLength(1);
+  });
+
+  it('a file added while the question is up stays in the box with the message, to be asked about', async () => {
+    const b = await box();
+    b.m.body.type('Look');
+    await b.m.attach.add([CLIP()]);
+    const going = b.m.send();
+    const added = b.m.attach.add([file('a.txt', 'text/plain')]);
+    await Promise.all([going, added]);
+    expect([b.sent.filter((s) => s.path === 'api/send').length, b.m.attach.count(), b.m.body.value]).toEqual([0, 2, 'Look']);
+  });
+
+  it('dropped on a window whose message is leaving are not taken', async () => {
+    const b = await box();
+    const zone = document.createElement('div') as unknown as Fake;
+    const held = document.createElement('div') as unknown as Fake;
+    held.append(b.m.body);
+    zone.append(held);
+    held.setAttribute('inert', '');
+    const e = { target: { closest: () => zone }, dataTransfer: { types: ['Files'], files: [file('a.txt', 'text/plain')], dropEffect: '' }, preventDefault() {} };
+    b.global.dragover!(e);
+    expect([e.dataTransfer.dropEffect, zone.className]).toEqual(['none', '']);
+    b.global.drop!(e);
+    expect(b.m.attach.count()).toBe(0);
   });
 
   it('say which one the broker no longer has, and keep the text', async () => {
@@ -335,6 +429,28 @@ describe('a draft with files', () => {
     draftsBack();
   });
 
+  it('alone are a draft of the New message window', async () => {
+    const b = await box();
+    b.body.append(b.el.sheetBody = document.createElement('div') as unknown as Fake);
+    const { openComposer } = await load<{ openComposer: () => void }>('compose.js');
+    const { drafts } = await load<{ drafts: Record<string, Draft> }>('box.js');
+    openComposer();
+    b.el.sheetBody!.querySelector('textarea.cm-ta')!.dispatch('paste', { clipboardData: { files: [file('a.txt', 'text/plain')], getData: () => '' }, preventDefault() {} } as object);
+    await settle();
+    expect(Object.values(drafts).map((d) => [d.body, d.files!.map((x) => x.name)])).toEqual([['', ['a.txt']]]);
+  });
+
+  it('alone are a draft of the box of a thread', async () => {
+    const b = await box();
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    const { buildDock } = await load<{ buildDock: (t: object) => { node: Fake } }>('dock.js');
+    const { drafts } = await load<{ drafts: Record<string, Draft> }>('box.js');
+    const dock = buildDock({ id: 9, messages: [] });
+    dock.node.querySelector('textarea.dock-ta')!.dispatch('paste', { clipboardData: { files: [file('a.txt', 'text/plain')], getData: () => '' }, preventDefault() {} } as object);
+    await settle();
+    expect(drafts['9']!.files!.map((x) => x.name)).toEqual(['a.txt']);
+  });
+
   it('of an upload that ends after the sign-out stays forgotten', async () => {
     let free = (): void => {};
     const b = await box((path) => (path.startsWith('api/files?') ? new Promise<undefined>((done) => { free = () => done(undefined); }) : undefined));
@@ -371,7 +487,7 @@ describe('the files of a message', () => {
     const row = s.fileRow([picture(1), { id: 2, name: 'x.png', type: 'text/plain', size: 3 }, { id: 3, name: 'a.pdf', type: 'application/pdf', size: 3 }]);
     s.body.append(row);
     await settle();
-    expect(row.querySelectorAll('img').map((i) => [(i as Fake & { src?: string }).src, i.attrs.alt])).toEqual([[DATA, 'p1.png']]);
+    expect(row.querySelectorAll('img').map((i) => [i.attrs.src, i.attrs.alt])).toEqual([[DATA, 'p1.png']]);
     expect(row.querySelectorAll('.file-chip').map((c) => c.textContent)).toEqual(['x.png3 B', 'a.pdf3 B']);
     expect(s.gets()).toEqual(['api/files/1']);
     row.querySelectorAll('.file-chip')[0]!.click();
@@ -404,6 +520,57 @@ describe('the files of a message', () => {
     expect(s.gets().at(-1)).toBe('api/files/1');
   });
 
+  it('give their address back far from the screen, once the cache has dropped it, and get it again when near', async () => {
+    const watched = new Map<Fake, (near: boolean) => void>();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private fn: (e: object[]) => void) {}
+      observe(node: Fake): void { watched.set(node, (near) => this.fn([{ target: node, isIntersecting: near }])); }
+    });
+    const s = await shown();
+    const row = s.fileRow([1, 2, 3].map((id) => picture(id, 'p' + id + '.png', 15 * MB)));
+    s.body.append(row);
+    const [near, far, gone] = [...watched.keys()] as [Fake, Fake, Fake];
+    const held = (): boolean[] => [near, far, gone].map((n) => !!n.querySelector('img')!.attrs.src);
+    const see = async (node: Fake, is: boolean): Promise<void> => { watched.get(node)!(is); await settle(); };
+    await see(near, true);
+    await see(far, true);
+    await see(far, false);
+    // Still in the cache: nothing to give back.
+    expect(held()).toEqual([true, true, false]);
+    // The third does not fit beside the two: the first goes from the cache, and it is on screen, so it stays.
+    await see(gone, true);
+    expect(held()).toEqual([true, true, true]);
+    // The fourth drops the second, which is far: given back. Then the first leaves the screen.
+    await s.address(picture(4, 'p4.png', 15 * MB));
+    expect(held()).toEqual([true, false, true]);
+    await see(near, false);
+    expect(held()).toEqual([false, false, true]);
+    await see(near, true);
+    await see(near, true);
+    expect([held(), s.gets().slice(4)]).toEqual([[true, false, true], ['api/files/1']]);
+    // The third went from the cache when the first came back: it gives its address back when it leaves.
+    await see(gone, false);
+    expect(held()).toEqual([true, false, false]);
+    // One taken off the page while it is cached is no longer asked; one that comes near and leaves at once keeps nothing.
+    near.remove();
+    await see(near, false);
+    watched.get(far)!(true);
+    watched.get(far)!(false);
+    await s.address(picture(5, 'p5.png', 45 * MB));
+    await settle();
+    expect(held()).toEqual([true, false, false]);
+  });
+
+  it('are forgotten at sign-out', async () => {
+    const s = await shown();
+    const { forgetDrafts } = await load<{ forgetDrafts: () => void }>('box.js');
+    await s.address(picture(1));
+    await s.address(picture(1));
+    forgetDrafts();
+    await s.address(picture(1));
+    expect(s.gets()).toEqual(['api/files/1', 'api/files/1']);
+  });
+
   it('that fail become a chip to press again, and saving says why', async () => {
     let fail = true;
     const s = await shown(() => (fail ? { status: 404, body: { error: { code: 'unknown_file', message: 'unknown file' } } } : undefined));
@@ -415,7 +582,7 @@ describe('the files of a message', () => {
     fail = false;
     chip.listeners.click![0]!({ currentTarget: chip } as object);
     await settle();
-    expect((row.querySelector('img') as Fake & { src?: string }).src).toBe(DATA);
+    expect(row.querySelector('img')!.attrs.src).toBe(DATA);
     row.querySelector('img')!.dispatch('error');
     expect(row.querySelectorAll('.file-chip')).toHaveLength(1);
     fail = true;

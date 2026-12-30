@@ -20,13 +20,15 @@ export function addressOfBytes(type, buffer) {
   return 'data:' + type + ';base64,' + btoa(text);
 }
 function remember(file, at) {
+  const drops = cache.get(file.id)?.drops || new Set();
   cache.delete(file.id);
-  cache.set(file.id, { size: file.size, at });
+  cache.set(file.id, { size: file.size, at, drops });
   let sum = [...cache.values()].reduce((n, x) => n + x.size, 0);
   for (const [id, x] of cache) {
     if (sum <= CACHE_MAX || id === file.id) break;
     cache.delete(id);
     sum -= x.size;
+    for (const drop of x.drops) drop();
   }
   return at;
 }
@@ -57,13 +59,11 @@ export async function saveFile(file) {
 
 let watcher = null;
 const waiting = new WeakMap();
+/** Says whether `node` is near the screen, now and on every change. */
 function whenNear(node, fn) {
-  if (typeof IntersectionObserver === 'undefined') { fn(); return; }
+  if (typeof IntersectionObserver === 'undefined') { fn(true); return; }
   watcher ||= new IntersectionObserver((entries) => {
-    for (const e of entries.filter((x) => x.isIntersecting)) {
-      watcher.unobserve(e.target);
-      waiting.get(e.target)();
-    }
+    for (const e of entries) waiting.get(e.target)(e.isIntersecting);
   // The messages scroll in a box of their own: the second margin is the one that reaches into it.
   }, { rootMargin: '200px', scrollMargin: '200px' });
   waiting.set(node, fn);
@@ -72,9 +72,24 @@ function whenNear(node, fn) {
 const said = (file) => file.name + ' (' + wordOf(file.type) + ', ' + sizeText(file.size) + ')';
 const chip = (file, tip, onclick) => h('button', { type: 'button', class: 'file-chip', 'data-k': 'file:' + file.id, tip, onclick },
   icon('file', 's'), h('span', { class: 'file-n', text: file.name }), h('small', { text: sizeText(file.size) }));
-/** Fills `img` when `node` comes near the screen; failed() when the content cannot be had. */
+/** Fills `img` when `node` comes near the screen; failed() when the content cannot be had. Far from the screen, `img`
+    gives the address back once the cache has dropped it, so that the page holds no more than the cache and what is near. */
 export function fill(node, img, file, failed) {
-  whenNear(node, () => address(file).then((src) => { img.src = src; }, failed));
+  let near = false;
+  const drop = () => { if (!near) img.removeAttribute('src'); };
+  const hold = () => cache.get(file.id)?.drops.add(drop);
+  whenNear(node, (is) => {
+    near = is;
+    if (!is) {
+      if (!cache.has(file.id)) drop();
+      else if (node.isConnected) hold();
+      else cache.get(file.id).drops.delete(drop);
+      return;
+    }
+    if (img.getAttribute('src')) return;
+    address(file).then((src) => { if (near || cache.has(file.id)) img.setAttribute('src', src); }, failed);
+    hold();
+  });
 }
 function thumb(pictures, i) {
   const file = pictures[i];

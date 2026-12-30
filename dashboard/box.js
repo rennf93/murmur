@@ -290,12 +290,18 @@ function payloadOf(bx, r) {
   }
   return payload;
 }
-/** What looks like a key is asked about before it goes; the value is never said. */
+/** What looks like a key, and what may still say where it was taken, are asked about in one question. */
 async function allowKeys(bx) {
-  const names = bx.tray.secrets();
-  if (!names.length) return true;
-  const like = names.length > 1 ? ' look like they hold' : ' looks like it holds';
-  return confirmDialog({ title: 'Send what looks like a key?', confirmLabel: 'Send anyway', text: names.join(', ') + like + ' a key, token or password.' });
+  const keys = bx.tray.secrets();
+  const placed = bx.tray.placed();
+  if (!keys.length && !placed.length) return true;
+  const like = keys.length > 1 ? ' look like they hold' : ' looks like it holds';
+  const said = keys.length ? [keys.join(', ') + like + ' a key, token or password.'] : [];
+  const tried = (x) => (x.place === 'failed' ? x.name + ' could not be redrawn. It' : x.name);
+  said.push(...placed.map((x) => tried(x) + ' keeps what the camera wrote into it, the place included.'));
+  if (placed.length) said.push(keys.length + placed.length > 1 ? 'Send them?' : 'Send it?');
+  const title = !placed.length ? 'Send what looks like a key?' : keys.length ? 'Send a key, and the place too?' : 'Send the place too?';
+  return confirmDialog({ title, confirmLabel: 'Send anyway', text: said.join(' ') });
 }
 /** The broker cleared a file that was never sent: it comes off the box, the text stays. */
 function fileGone(bx, kept, e) {
@@ -314,6 +320,8 @@ async function send(bx) {
   if (!payload) return;
   if (r) redraw('settled', [r.id]);
   if ((bx.tags.reach().everyone && !await bx.tags.ask()) || !await allowKeys(bx)) return;
+  // A file added while a question was up was not asked about, and is not in the message: the next press takes it.
+  if (String(payload.files || []) !== String(bx.tray.ids())) return;
   // The message leaves the box now; what the owner does next is a new one.
   const epoch = signOuts;
   const kept = save(bx);

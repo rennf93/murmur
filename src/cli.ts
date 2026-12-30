@@ -421,11 +421,18 @@ async function readFiles(flag: string | undefined, out: Sink, err: Sink): Promis
   return files;
 }
 
+function olderThanFiles(e: unknown): never {
+  if (e instanceof MurmurError && e.message.startsWith('unknown message type')) {
+    throw new MurmurError(e.code, 'This broker is older than files. Restart the broker.');
+  }
+  throw e;
+}
+
 // The files field of a send or reply, or nothing.
 async function uploadAll(client: MurmurClient, files: Upload[]): Promise<{ files?: number[] }> {
   const ids: number[] = [];
   for (const { path, bytes } of files) {
-    ids.push((await uploadFile(client, basename(path), bytes)).id);
+    ids.push((await uploadFile(client, basename(path), bytes).catch(olderThanFiles)).id);
   }
   return ids.length === 0 ? {} : { files: ids };
 }
@@ -439,7 +446,7 @@ async function cmdFile(args: string[], out: Sink, err: Sink): Promise<number> {
   const home = getPaths().home;
   const client = await connectCli();
   try {
-    const first = await filePiece(client, Number(id), 0);
+    const first = await filePiece(client, Number(id), 0).catch(olderThanFiles);
     const name = diskName(first.sha, first.file.type);
     if (!isRemoteHome(home)) {
       out(join(home, 'files', name) + '\n');

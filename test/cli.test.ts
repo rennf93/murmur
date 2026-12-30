@@ -2798,6 +2798,19 @@ describe('files', () => {
     expect([got.code, got.err.includes(said), got.err.includes('abcdabcd'), store.newestMessageId()]).toEqual([1, true, false, before]);
   });
 
+  it.each<[string, () => string[]]>([
+    ['file-put', () => ['send', 'pia', 'see', '--file', made('a', 'a')]],
+    ['file-put', () => ['reply', '1', 'see', '--file', made('a', 'a')]],
+    ['file-get', () => ['file', 'f1']],
+  ])('says that the broker is older than files when it does not know %s', async (type, argv) => {
+    vi.spyOn(MurmurClient.prototype, 'request').mockImplementation(async (msg) => {
+      if (msg.type === type) throw new MurmurError('bad_request', 'unknown message type: ' + type);
+      return {} as never;
+    });
+    expect((await run(argv())).err).toBe('This broker is older than files. Restart the broker.\n');
+    vi.restoreAllMocks();
+  });
+
   it('asks at a terminal before it sends what looks like a key', async () => {
     const path = made('env', KEY_TEXT);
     const no = await run(['send', 'pia', 'key', '--file', path], '\n');

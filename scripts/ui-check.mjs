@@ -545,6 +545,37 @@ const FILES_PHOTO = filesDo(`const real = window.fetch; let went = null;
   if (bytes.includes('Exif')) throw new Error('the place went up with the photo');
   const size = await createImageBitmap(went);
   if (size.width !== 2000 || size.height !== 1333) throw new Error('it went up at ' + size.width + ' by ' + size.height);`);
+// What may still say where it was taken: every byte that goes up is looked at, and the message is asked about.
+const FILES_PLACE = filesDo(`const real = window.fetch; const up = []; let sends = 0;
+  window.fetch = (p, o) => { if (String(p).includes('api/files?')) up.push([decodeURIComponent(String(p).split('name=')[1]), o.body]); if (String(p).endsWith('api/send')) sends++; return real(p, o); };
+  const read = async (blob) => new TextDecoder('latin1').decode(await blob.arrayBuffer());
+  const bin = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+  const u32 = (n) => String.fromCharCode(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24);
+  const made = async (type) => { const c = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
+    c.getContext('2d').fillRect(0, 0, 20, 30); return new Uint8Array(await (await new Promise((d) => c.toBlob(d, type))).arrayBuffer()); };
+  const jpeg = new Uint8Array(await (await f.photo()).arrayBuffer());
+  const webp = await made('image/webp');
+  const exif = bin('EXIF' + u32(6) + 'GPSGPS');
+  const marked = new Uint8Array([...webp, ...exif]);
+  new DataView(marked.buffer).setUint32(4, marked.length - 8, true);
+  const png = await made('image/png');
+  const ico = bin('\\0\\0\\x01\\0\\x01\\0\\x28\\x1e\\0\\0\\x01\\0\\x20\\0' + u32(png.length) + u32(22));
+  f.choose([new File([jpeg], 'IMG_1'), new File([marked], 'still.webp'), new File([ico, png], 'clear.ico', { type: 'image/x-icon' })]); await f.up(3);
+  const [a, b, c] = await Promise.all(['IMG_1.jpg', 'still.webp', 'clear.png'].map((n) => {
+    const got = up.find(([name]) => name === n);
+    if (!got) throw new Error(n + ' did not go up, but ' + up.map(([name]) => name).join(', '));
+    return read(got[1]);
+  }));
+  if (a.includes('Exif') || !a.startsWith('\\xff\\xd8')) throw new Error('a JPEG without an ending went up as it was');
+  if (b.includes('GPSGPS') || !b.startsWith('RIFF')) throw new Error('the place went up with the WebP');
+  if (c.slice(1, 4) !== 'PNG') throw new Error('a picture with something clear went up as a JPEG');
+  const heic = new File([bin('\\0\\0\\0\\x18ftypheic\\0\\0\\0\\0GPSGPS')], 'photo.heic');
+  const clip = new File([bin('\\0\\0\\0\\x18ftypqt  \\0\\0\\0\\0GPSGPS')], 'clip.mov', { type: 'video/quicktime' });
+  f.choose([heic, clip]); await f.up(5);
+  document.querySelector('.tv .dock .send-btn').click();
+  const asked = await f.until('the question', () => document.querySelector('[role=alertdialog], .layer.open .dialog'));
+  if (!asked.textContent.includes('photo.heic could not be redrawn') || !asked.textContent.includes('clip.mov keeps')) throw new Error('not asked: ' + asked.textContent);
+  if (sends) throw new Error('it was sent before the answer');`);
 const FILES_FAILED = filesDo(`const real = window.fetch;
   window.fetch = (p, o) => (String(p).includes('api/files?') ? Promise.resolve(new Response(
     JSON.stringify({ error: { code: 'bad_request', message: 'the files are full: 1 GB in all' } }), { status: 400 })) : real(p, o));
@@ -574,7 +605,15 @@ const FILES_WHOLE = filesDo(`${FILES_SENT}
 // The other three boxes: New message, a conversation's, and the answer box under a question of Overview that has files itself.
 const threeWays = (on) => `await f.up(1); f.paste([await f.picture('pasted.png', 300, 200, 30)]); await f.up(2);
   f.drag('drop', document.querySelector('${on}'), [f.text('dropped.txt')]); await f.up(3);`;
-const FILES_COMPOSE = ['press:#new-btn', '#sheet-body textarea', ...filesDo(`f.where = '.dialog.compose'; f.choose([f.text('a.txt')]); ${threeWays('.dialog.compose')}`)];
+const FILES_COMPOSE = ['press:#new-btn', '#sheet-body textarea', ...filesDo(`f.where = '.dialog.compose'; f.choose([f.text('a.txt')]); ${threeWays('.dialog.compose')}
+  // While a message leaves, the window is inert: what is dropped where its box is goes nowhere.
+  const parts = [...document.querySelector('#sheet-body').children];
+  parts.forEach((n) => { n.inert = true; });
+  const at = document.querySelector('#sheet-body textarea').getBoundingClientRect();
+  const hit = document.elementFromPoint(at.x + 5, at.y + 5);
+  f.drag('drop', hit, [f.text('late.txt')]);
+  parts.forEach((n) => { n.inert = false; });
+  if (!hit.closest('.dialog.compose') || document.querySelectorAll('.dialog.compose .tray-chip').length !== 3) throw new Error('an inert window took a file');`)];
 const FILES_TALK = ['.replies', 'press:.replies', '#conv-col .msg', ...filesDo(`f.where = '#tv-conv .dock'; f.choose([f.text('a.txt')]); ${threeWays('#tv-conv')}
   if (document.querySelector('.tv .dock .tray-chip')) throw new Error('the thread took a file of the conversation');`)];
 const FILES_ANSWER = filesDo(`const file = async (given) => (await (await fetch('/api/files?name=' + given.name, { method: 'POST', body: given })).json()).file;
@@ -599,6 +638,7 @@ const STATES = [
   })()`]],
   ['files-box', 'chat/t180', '.msg', FILES_IN, '.tv .dock'],
   ['files-photo', 'chat/t180', '.msg', FILES_PHOTO, '.tv .dock'],
+  ['files-place', 'chat/t180', '.msg', FILES_PLACE],
   ['files-failed', 'chat/t180', '.msg', FILES_FAILED, '.tv .dock'],
   ['files-message', 'chat/t180', '.msg', FILES_MESSAGE, '.tv .msg:last-of-type'],
   ['files-whole', 'chat/t180', '.msg', FILES_WHOLE],

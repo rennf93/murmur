@@ -84,6 +84,7 @@ export class Fake {
   }
   contains(other: Fake | null): boolean { return other !== null && (other === this || this.contains(other.parent)); }
   private matches(selector: string): boolean {
+    if (selector === '[inert]') return this.inert || 'inert' in this.attrs;
     const found = /^(?::scope > )?(\w*)(?:#([\w-]+))?((?:\.[\w-]+)*)(?:\[data-k="(.*)"\])?$/.exec(selector);
     if (!found) return false;
     const [, tag, id, classes, key] = found as unknown as [string, string, string | undefined, string, string | undefined];

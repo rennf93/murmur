@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { connectBroker } from './client.js';
 import { getPaths, readToken } from './config.js';
+import { FETCHED_MS, clearOld } from './files.js';
 import { readUptime, thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
@@ -75,6 +76,7 @@ export async function runHook(
     const input = parseInput(stdinText);
     const home = env.MURMUR_HOME;
     const paths = typeof home === 'string' ? getPaths(home) : getPaths();
+    if (event === 'session-start') sweepFetched(paths.home);
     const token = readToken(paths);
     const conn = await connectBroker({ socketPath: paths.socketPath, token });
     const watchdog = setTimeout(() => {
@@ -119,6 +121,15 @@ export async function runHook(
   } catch {
     // Never fail or block a session because of murmur.
     return { exitCode: 0, stdout: '' };
+  }
+}
+
+// Copies `murmur file` fetched to this machine. Before the broker is asked, so they go also while it is down.
+function sweepFetched(home: string): void {
+  try {
+    clearOld(join(home, 'fetched'), Date.now() - FETCHED_MS, () => true);
+  } catch {
+    // A sweep that fails leaves the files; the session starts all the same.
   }
 }
 

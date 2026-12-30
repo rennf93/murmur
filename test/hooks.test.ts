@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -110,6 +110,24 @@ async function queueFor(stack: Stack, to: string, body: string): Promise<SendRes
 }
 
 describe('session events', () => {
+  it.each<[HookEvent, boolean]>([['session-start', false], ['prompt', true]])('%s leaves an old fetched copy there: %s, also without a broker', async (event, there) => {
+    const home = freshHome();
+    mkdirSync(join(home, 'fetched'));
+    const [old, fresh] = ['old', 'new'].map((n) => join(home, 'fetched', n)) as [string, string];
+    for (const path of [old, fresh]) writeFileSync(path, 'x');
+    utimesSync(old, new Date(1000), new Date(1000));
+    await runHook(event, '{}', { MURMUR_HOME: home }, CLIENT_OPT('claude'));
+    expect([existsSync(old), existsSync(fresh)]).toEqual([there, true]);
+  });
+
+  it('a fetched copy that cannot be swept does not stop a session start', async () => {
+    const stack = await buildStack();
+    mkdirSync(join(stack.home, 'fetched', 'a-folder'), { recursive: true });
+    utimesSync(join(stack.home, 'fetched', 'a-folder'), new Date(1000), new Date(1000));
+    await runHook('session-start', '{}', envFor(stack), CLIENT_OPT('claude'));
+    expect(stack.store.sessionByHost(HOST.hostPid, HOST.hostStart)).toBeDefined();
+  });
+
   it('session-start records a session row from the stdin fields and allocates a handle from client and cwd', async () => {
     const stack = await buildStack();
     const outcome = await runHook(
