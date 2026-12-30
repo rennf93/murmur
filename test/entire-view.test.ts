@@ -228,6 +228,12 @@ describe('the open reviews', () => {
     expect((await reviews()).value!.rows[0]!.approval).toBe(wanted);
   });
 
+  it('want an approval or not is not known where Entire does not say where the repository is', async () => {
+    entire.answer({ [listPath(1)]: { out: { items: [trail(7, { repositoryId: null })] } }, 'repo view gh/ada/harbor --json': { code: 1, out: { status: 404, detail: 'x' } } });
+    expect((await reviews()).value!.rows[0]!.approval).toBeNull();
+    expect(entire.asked()).not.toContain(REVIEW);
+  });
+
   it('come from every project, and one that fails is named', async () => {
     entire.answer({
       'project list --json': { out: [project(1, 'ada'), project(2, 'bay'), project(3, 'cape'), { id: 'no', name: 'x' }, { ...project(4, 'x'), reference: null, name: 'not a name' }] },

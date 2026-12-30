@@ -431,7 +431,7 @@ export class EntirePage {
     }, again);
     if (list.value === null) return list;
     const { rows } = list.value;
-    for (const group of new Set(groups)) if (group !== 'progress') void this.lookInto(rows.filter((r) => r.group === group), again);
+    for (const group of groups) void this.lookInto(rows.filter((r) => r.group === group), again);
     const now = Date.now();
     // What a shut group was found to be counts for an hour: nobody looks at it again.
     const looks = rows.map((row) => {
