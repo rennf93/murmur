@@ -1948,21 +1948,32 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
     const finger = (type, points) => page('Input.dispatchTouchEvent', { type, touchPoints: points });
     const ways = { 'the mouse': [(at) => mouse(at.x, at.y, 'mousePressed', left), (at) => mouse(at.x, at.y, 'mouseReleased', left)],
       'the space bar': [() => space('keyDown'), () => space('keyUp')],
-      'a finger': [(at) => finger('touchStart', [at]), () => finger('touchEnd', [])] };
-    for (const [way, [down, up]] of Object.entries(ways)) {
+      'a finger': [(at) => finger('touchStart', [at]), () => finger('touchEnd', []), 100] };
+    const press = async (way, down, up, ms) => {
       const at = await run(`(() => { const n = [...document.querySelectorAll(${quoted(selector)})].find((x) => window.__c.seen(x)); if (!n) return null;
         window.__pressed = n; window.__clicks = 0; n.addEventListener('click', () => window.__clicks++);
         n.scrollIntoView({ block: 'center', behavior: 'instant' }); n.focus();
         const r = n.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-      if (!at) return fail(`nothing to press: ${selector}`);
+      if (!at) { fail(`nothing to press: ${selector}`); return false; }
+      const since = Date.now();
       await down(at);
       await run(changes(part));
-      await wait(300);
+      await wait(ms);
       await up(at);
-      if (!await until('() => window.__clicks === 1', 600)) fail(`a press with ${way} on ${selector} is lost when it changes`);
-      if (!await until('() => !window.__pressed.isConnected', 600)) fail(`the change is not drawn after a press with ${way} on ${selector}`);
+      const long = Date.now() - since >= 500;
+      const clicked = await until('() => window.__clicks === 1', 600);
+      const drawn = await until('() => !window.__pressed.isConnected', 600);
       if (await run(`!!document.querySelector('.menu:not(.out)')`)) await key('Escape', 27);
       await wait(300);
+      // A finger held that long shows the tooltip and presses nothing, which a busy computer can make of a short one.
+      if (way === 'a finger' && long && !clicked) return true;
+      if (!clicked) fail(`a press with ${way} on ${selector} is lost when it changes`);
+      if (!drawn) fail(`the change is not drawn after a press with ${way} on ${selector}`);
+      return false;
+    };
+    for (const [way, [down, up, ms = 300]] of Object.entries(ways)) {
+      let tries = 5;
+      while (await press(way, down, up, ms)) if (!--tries) { fail(`every press with ${way} on ${selector} took too long`); break; }
     }
   };
   // A handle out of sight, as on a phone, is left alone.
