@@ -866,6 +866,8 @@ const ACTS = `const until = async (what, find) => { for (let i = 0; i < 200; i++
   const button = (what) => until(what, () => document.querySelector('.en-review [data-k="do:' + what + '"]:not([disabled])'));
   const open = () => document.querySelector('#confirm-layer.open');
   const tap = (node) => { node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); node.click(); };
+  // The clock stands still between the two: on a busy computer 100 ms can become the 400 after which a second press counts.
+  const twice = async (first, second) => { const clock = Date.now; const now = clock(); Date.now = () => now; first(); await later(100); second(); Date.now = clock; };
   let sent = 0;
   const real = window.fetch;
   window.fetch = (to, o) => { if (String(to).includes('entire/act')) sent++; return real(to, o); };`;
@@ -881,12 +883,11 @@ const IN_VIEW = act(`await until('the window', open); await later(400);
     if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) throw new Error('off screen: ' + n.textContent);
   }`);
 const TWICE = act(`for (const what of ['approve', 'request_changes']) {
-    const b = await button(what); tap(b); await later(100); tap(b); await later(450);
+    const b = await button(what); await twice(() => tap(b), () => tap(b)); await later(450);
     if (open()) { document.querySelector('#confirm-cancel').click(); await later(300); }
   }
   const answer = await until('Answer', () => document.querySelector('.en-review [data-k^="answer:"]'));
-  tap(answer); await later(100);
-  const there = document.querySelector('.en-review [data-k^="resolve:"]'); if (there) tap(there);
+  await twice(() => tap(answer), () => tap(document.querySelector('.en-review [data-k^="resolve:"]')));
   await later(300);
   if (sent) throw new Error('a double press sent ' + sent);
   (await button('approve')).click(); await until('the window', open); await later(450);
