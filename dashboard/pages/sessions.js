@@ -149,7 +149,7 @@ function compactedBox(p) {
 }
 // A session goes on with the murmur it was started with, so an old one reports less until it is started again.
 const notReported = () => h('span', { class: 'muted', text: 'Unknown',
-  tip: 'This session has not reported it. One that was open while murmur was updated does after a restart' });
+  tip: 'This session has not reported it. Claude Code, Codex and Hummin do; one that was open while murmur was updated may need a restart first' });
 const sortCompacted = () => {
   view.sort = view.sort ? null : 'compacted';
   paintTable();
