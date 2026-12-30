@@ -75,9 +75,9 @@ async function objects(dir: string, names: string[], opts: GitOptions): Promise<
 
 // So many processes at once.
 const AT_ONCE = 8;
-export async function pooled<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+export async function pooled<T>(items: T[], work: (item: T) => Promise<void>, atOnce = AT_ONCE): Promise<void> {
   let next = 0;
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+  await Promise.all(Array.from({ length: atOnce }, async () => {
     while (next < items.length) await work(items[next++]!);
   }));
 }

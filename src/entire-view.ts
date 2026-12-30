@@ -14,8 +14,9 @@ const HOUR_MS = 3_600_000;
 const QUIET_MS = 14 * 86_400_000;
 const KEPT = 40;
 const PAGES = 10;
-// shortcut: the newest of those in progress are looked at one by one; more when somebody has more in one fortnight.
-const LOOKED = 24;
+// shortcut: so many reviews are looked at one by one, those in progress first; more when somebody has more of them open.
+const LOOKED = 100;
+const LOOKS_AT_ONCE = 6;
 const UPDATES = /^(?:dependabot|renovate)\//;
 const GOOD = ['success', 'neutral', 'skipped'];
 
@@ -43,9 +44,9 @@ export interface ReviewRow {
   // Only when it is not the owner of this dashboard.
   author: string | null;
   group: 'progress' | 'quiet' | 'updates';
-  // Nothing but an approval is missing. Null for one in progress of which that is not known.
+  // Nothing but an approval is missing. Null while that is not known: a review nobody looked at is not one that needs nobody.
   approval: boolean | null;
-  // Of murmur, that made its commits; only for those in progress.
+  // Of murmur, that made its commits; none for an update.
   sessions: string[];
 }
 
@@ -110,6 +111,7 @@ export interface Review {
   title: string;
   // Its own page on entire.com; null when Entire names none there.
   url: string | null;
+  // A deleted one keeps its name here; '' when Entire names none.
   branch: string;
   base: string;
   status: string;
@@ -151,7 +153,11 @@ export interface EntirePageOptions extends EntireOptions {
   request<T>(msg: object): Promise<T>;
   // An answer came, or a try ended without one.
   changed(part: string): void;
+  // How many of the open reviews are looked at one by one.
+  lookMax?: number;
 }
+
+const keyOf = ({ owner, repo, number }: Pick<ReviewRow, 'owner' | 'repo' | 'number'>): string => (owner + '/' + repo + '/' + String(number)).toLowerCase();
 
 interface Kept {
   value: unknown;
@@ -220,13 +226,14 @@ export function changeOf(answer: unknown, me: string): { id: string; core: Core;
   const auto = fieldsOf(v.auto_merge).enabled === true;
   const url = said(v.url);
   const giving = open && on('approve');
+  const stop: Review['stop'] = draft ? { why: 'draft' } : conflict === 'conflicting' ? { why: 'conflict' } : shut[0] !== undefined ? { why: 'gate', key: shut[0].key } : github !== null ? { why: 'github' } : null;
   return {
     id: v.id,
     core: {
-      number, pr: numberOf(v.gh_pr_id), title: said(v.title), url: url.startsWith('https://entire.com/') ? url : null, branch: said(v.branch), base: said(v.base), status: said(v.status), head, draft, conflict, github, gates,
-      stop: draft ? { why: 'draft' } : conflict === 'conflicting' ? { why: 'conflict' } : shut[0] !== undefined ? { why: 'gate', key: shut[0].key } : github !== null ? { why: 'github' } : null,
+      number, pr: numberOf(v.gh_pr_id), title: said(v.title), url: url.startsWith('https://entire.com/') ? url : null, branch: said(v.branch) || said(v.original_branch), base: said(v.base), status: said(v.status), head, draft, conflict, github, gates,
+      stop,
       may: {
-        approve: giving && !auto, withdraw: open && on('withdraw_approval'), merge: open && on('merge') && !auto, ready: open && draft && !auto,
+        approve: giving && !auto, withdraw: open && on('withdraw_approval'), merge: open && on('merge') && !auto && stop === null, ready: open && draft && !auto,
         request: open && (giving || (action('approve').state === 'blocked' && action('approve').reason === 'already_approved')), memories: on('edit_memories'),
       },
       past: on('merge_with_bypass'), auto,
@@ -347,10 +354,16 @@ export class EntirePage {
   }
 
   async commits(owner: string, repo: string, branch: string): Promise<CommitInfo[]> {
+    // Without a branch the broker, as Entire, answers for the whole repository.
+    if (branch === '') return [];
     return (await this.murmur<CommitsResult>({ type: 'commits', action: 'list', repo: owner + '/' + repo, branch }))?.commits ?? [];
   }
 
-  reviews(again = false): Asked<Reviews> {
+  // Whether an approval is all a review waits for, with the time the list had for it then.
+  private readonly looked = new Map<string, { at: number; tried: number; approval: boolean | null }>();
+
+  // `every`: also those whose last answer still counts.
+  reviews(again = false, every = again): Asked<Reviews> {
     return this.look<Reviews>('reviews', async (put) => {
       const [projects, me] = await Promise.all([this.projects(again), this.account()]);
       if (!projects.ok) return projects;
@@ -364,18 +377,36 @@ export class EntirePage {
       if (wrong.length > 0 && wrong.length === projects.value.length) return wrong[0]!.answer;
       rows.sort((a, b) => b.at - a.at);
       const answer = { rows, failed: wrong.map(({ project, answer: { text } }) => ({ project, text })) };
-      const progress = rows.filter((r) => r.group === 'progress').slice(0, LOOKED);
-      if (progress.length > 0) put(answer);
-      // Only the change itself says what is still missing.
-      await pooled(progress, async (row) => {
-        const region = projects.value.find((p) => p.owner === row.owner)!.region;
-        const [change, commits] = await Promise.all([this.change(row.owner, row.repo, row.number, region), this.commits(row.owner, row.repo, row.branch)]);
-        const read = change.ok ? changeOf(change.value, me) : null;
-        row.approval = read?.wants ?? null;
-        row.sessions = [...new Set(commits.flatMap((c) => c.sessions))];
+      const of = (group: ReviewRow['group']): ReviewRow[] => rows.filter((r) => r.group === group);
+      for (const row of rows) {
+        const have = this.looked.get(keyOf(row));
+        if (have?.at === row.at) row.approval = have.approval;
+      }
+      if (rows.length > 0) put(answer);
+      // Only the change itself says what is still missing. One that moves is asked for each time.
+      const stale = (row: ReviewRow): boolean => every || row.group === 'progress' || row.approval === null || Date.now() - this.looked.get(keyOf(row))!.tried >= HOUR_MS;
+      const due = new Set([...of('progress'), ...of('quiet'), ...of('updates')].slice(0, this.o.lookMax ?? LOOKED).filter(stale));
+      // murmur's own answer does not hold up Entire's.
+      const sessions = pooled([...of('progress'), ...of('quiet')], async (row) => {
+        row.sessions = [...new Set((await this.commits(row.owner, row.repo, row.branch)).flatMap((c) => c.sessions))];
       });
+      const look = (row: ReviewRow): Promise<void> => this.lookAt(row, projects.value.find((p) => p.owner === row.owner)!.region, me);
+      const first = of('progress').filter((r) => due.delete(r));
+      await pooled(first, look);
+      if (first.length > 0 && due.size > 0) put(answer);
+      await pooled([...due], look, LOOKS_AT_ONCE);
+      await sessions;
       return { ok: true, value: answer };
     }, again);
+  }
+
+  private async lookAt(row: ReviewRow, region: string, me: string): Promise<void> {
+    // A decision takes the entry out: what was asked before it then goes nowhere.
+    const entry: { at: number; tried: number; approval: boolean | null } = { at: row.at, tried: Date.now(), approval: null };
+    this.looked.set(keyOf(row), entry);
+    const change = await this.change(row.owner, row.repo, row.number, region);
+    entry.approval = (change.ok ? changeOf(change.value, me)?.wants : null) ?? null;
+    row.approval = entry.approval;
   }
 
   private async open(project: Project): Promise<Answer<Fields[]>> {
@@ -407,7 +438,7 @@ export class EntirePage {
       return [{
         owner, repo, number, pr: numberOf(c.ghPrId), title: said(c.title), branch, code: c.hasCodeChanges === true, readiness: readinessOf(c.readiness),
         conflict: conflictOf(fieldsOf(c.mergeability).conflict_status), at, author: author === '' || trail.authorAccountId === me ? null : author,
-        group, approval: group === 'progress' ? null : false, sessions: [],
+        group, approval: null, sessions: [],
       }];
     });
   }
@@ -420,8 +451,10 @@ export class EntirePage {
       if (kept !== undefined) look();
     };
     again(['review', owner, repo, String(number)].join('/'), () => this.review(owner, repo, number, true));
-    // With the list come up to 24 questions more.
-    if (list) again('reviews', () => this.reviews(true));
+    if (list) {
+      this.looked.delete(keyOf({ owner, repo, number }));
+      again('reviews', () => this.reviews(true, false));
+    }
   }
 
   private change(owner: string, repo: string, number: number, region: string): Promise<Answer<unknown>> {
@@ -471,7 +504,7 @@ export class EntirePage {
         this.stack(repoId, region, number),
         query(at + '/changes/' + String(number) + '/reviews/comments?include_dismissed=true'),
         query('/api/v1/brain/repos/' + repoId + '/memories?trail=' + id),
-        query(at + '/sessions?' + String(new URLSearchParams({ branch: core.branch, limit: '20' }))),
+        core.branch === '' ? { ok: true as const, value: {} } : query(at + '/sessions?' + String(new URLSearchParams({ branch: core.branch, limit: '20' }))),
         this.commits(owner, repo, core.branch),
         this.outgoing(full),
       ]);

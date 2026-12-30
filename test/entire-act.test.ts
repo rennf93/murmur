@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decide, decisionOf } from '../src/entire-act.js';
 import type { Decision } from '../src/entire-act.js';
-import { ID, SHA, detail, entirePage, fakeService, listPath, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import { ID, SHA, approvals, detail, entirePage, fakeService, listPath, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
 import { runOut } from './fixtures/tools.js';
 
@@ -19,6 +19,7 @@ const STACK = CHANGE + '/stack';
 const FINDING = CHANGE + '/reviews/' + ID(70) + '/comments/' + ID(71);
 const on = { state: 'enabled', reason: null };
 const all = { approve: on, withdraw_approval: on, merge: on };
+const change = (more: Record<string, unknown> = {}): object => detail(7, more, all, { gates: [approvals('passed', 1)] });
 const seen = { head: SHA(1), base: 'main', into: 'main', beneath: [] as number[] };
 const press = (what: Decision['do'], more: object = {}): Decision =>
   decisionOf({ do: what, owner: 'ada', repo: 'harbor', number: 7, seen, review: ID(70), finding: ID(71), ...more }) as Decision;
@@ -30,7 +31,7 @@ beforeEach(() => {
   entire = fakeService(bin);
   entire.answer({
     'project list --json': { out: [project(1, 'ada')] }, 'auth status --json': signedIn, 'repo view gh/ada/harbor --json': { out: { repoId: ID(50) } },
-    [REVIEW]: { out: detail(7, {}, all) }, [STACK]: { out: { stack: null } },
+    [REVIEW]: { out: change() }, [STACK]: { out: { stack: null } },
     ['POST ' + CHANGE + '/approvals']: { out: { ok: true } }, ['POST ' + CHANGE + '/merge']: { out: { ok: true } }, ['PATCH ' + CHANGE]: { out: {} }, ['PATCH ' + FINDING]: { out: {} },
   });
   page = entirePage(bin, root);
@@ -44,7 +45,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const TEXT = 'Say "no" to\n@/etc/passwd and $(id)';
 
 describe('a decision', () => {
-  const draft = { out: detail(7, { ready_for_review: false }, all) };
+  const draft = { out: change({ ready_for_review: false }) };
   it.each<[Decision['do'], object, string, object, Reply?]>([
     ['approve', {}, 'POST ' + CHANGE + '/approvals', { event: 'approve', expected_head_sha: SHA(1) }],
     ['withdraw', {}, 'POST ' + CHANGE + '/approvals', { event: 'withdraw', expected_head_sha: SHA(1) }],
@@ -54,7 +55,7 @@ describe('a decision', () => {
     ['resolve', {}, 'PATCH ' + FINDING, { status: 'resolved', status_reason: null }],
     ['dismiss', { text: TEXT }, 'PATCH ' + FINDING, { status: 'dismissed', status_reason: TEXT }],
     ['reopen', {}, 'PATCH ' + FINDING, { status: 'open', status_reason: null }],
-  ])('is one request: %s', async (what, more, request, body, reply = { out: detail(7, {}, all) }) => {
+  ])('is one request: %s', async (what, more, request, body, reply = { out: change() }) => {
     entire.answer({ [REVIEW]: reply });
     expect(await decide(page, press(what, more))).toMatchObject({ ok: true });
     expect(sent()).toEqual([request]);
@@ -70,10 +71,10 @@ describe('a decision', () => {
   });
 
   it.each<[string, Decision['do'], Record<string, Reply>, object, number[]?]>([
-    ['the branch has another commit', 'approve', { [REVIEW]: { out: detail(7, { head_sha: SHA(2) }, all) } }, { why: 'moved', head: SHA(2) }],
-    ['the branch has no commit any more', 'approve', { [REVIEW]: { out: detail(7, { head_sha: null }, all) } }, { why: 'moved', head: null }],
-    ['a finding is on another commit', 'resolve', { [REVIEW]: { out: detail(7, { head_sha: SHA(2) }, all) } }, { why: 'moved', head: SHA(2) }],
-    ['it goes to another branch', 'approve', { [REVIEW]: { out: detail(7, { base: 'release' }, all) } }, { why: 'changed' }],
+    ['the branch has another commit', 'approve', { [REVIEW]: { out: change({ head_sha: SHA(2) }) } }, { why: 'moved', head: SHA(2) }],
+    ['the branch has no commit any more', 'approve', { [REVIEW]: { out: change({ head_sha: null }) } }, { why: 'moved', head: null }],
+    ['a finding is on another commit', 'resolve', { [REVIEW]: { out: change({ head_sha: SHA(2) }) } }, { why: 'moved', head: SHA(2) }],
+    ['it goes to another branch', 'approve', { [REVIEW]: { out: change({ base: 'release' }) } }, { why: 'changed' }],
     ['one more would be merged with it', 'merge', { [STACK]: { out: { stack: { base: 'main', position: 2, pull_requests: [{ trail_number: 6, status: 'open' }, {}] } } } }, { why: 'changed' }],
     ['it would land somewhere else', 'merge', { [STACK]: stack(6) }, { why: 'changed' }, [6]],
     ['what goes with it is not known', 'merge', { [STACK]: { out: { stack: null, unavailable: true } } }, { why: 'changed' }],
@@ -92,13 +93,13 @@ describe('a decision', () => {
 
   it.each<[Decision['do'], boolean]>([['approve', false], ['ready', false], ['merge', false], ['resolve', false], ['dismiss', false], ['withdraw', true], ['request_changes', true], ['reopen', true]])(
     'that could merge what merges by itself is left to Entire: %s', async (what, goes) => {
-      entire.answer({ [REVIEW]: { out: detail(7, { auto_merge: { enabled: true }, ready_for_review: what !== 'ready' }, all) } });
+      entire.answer({ [REVIEW]: { out: change({ auto_merge: { enabled: true }, ready_for_review: what !== 'ready' }) } });
       const done = await decide(page, press(what, { text: 'x' }));
       expect(done).toMatchObject(goes ? { ok: true } : { ok: false, why: 'refused', text: 'it merges by itself once its gates pass, so this is decided on Entire' });
       expect(sent()).toHaveLength(goes ? 1 : 0);
     });
 
-  const moved = { [REVIEW]: { out: detail(7, { head_sha: SHA(2) }, all) } };
+  const moved = { [REVIEW]: { out: change({ head_sha: SHA(2) }) } };
   it.each<[string, Reply, object]>([
     ['the branch moved in between', { code: 1, out: { status: 409, code: 'approval_head_mismatch', detail: 'head moved' }, then: moved }, { why: 'moved', head: SHA(2) }],
     ['the branch it goes to moved in between', { code: 1, out: { code: 'merge_head_mismatch', error: 'base moved' } }, { why: 'changed', text: 'base moved' }],
@@ -151,7 +152,7 @@ describe('a decision', () => {
   });
 
   it('is followed by what Entire says then, not by an answer from before it', async () => {
-    entire.answer({ [listPath(1)]: { out: { items: [trail(7)] } }, ['POST ' + CHANGE + '/approvals']: { out: { ok: true }, then: { [REVIEW]: { out: detail(7, { title: 'After it' }, all) } } } });
+    entire.answer({ [listPath(1)]: { out: { items: [trail(7)] } }, ['POST ' + CHANGE + '/approvals']: { out: { ok: true }, then: { [REVIEW]: { out: change({ title: 'After it' }) } } } });
     // Both looks from before the decision wait for the broker until it is made.
     let go = (): void => {};
     const held = new Promise<void>((release) => { go = release; });
@@ -209,7 +210,7 @@ describe('the session that made it', () => {
   });
 
   it('is the one Entire names when murmur has no commit of it', async () => {
-    entire.answer({ [REVIEW]: { out: detail(7, { gh_pr_id: null }, all) }, ['/api/v1/repos/' + ID(50) + '/sessions?branch=feat%2Ftides&limit=20']: { out: { sessions: [{ sessionId: 's0' }, { sessionId: 's1' }] } } });
+    entire.answer({ [REVIEW]: { out: change({ gh_pr_id: null }) }, ['/api/v1/repos/' + ID(50) + '/sessions?branch=feat%2Ftides&limit=20']: { out: { sessions: [{ sessionId: 's0' }, { sessionId: 's1' }] } } });
     const by = telling({ commits: { commits: [], handles: { s1: 'helper' } } });
     await settled(by, () => by.review('ada', 'harbor', 7));
     expect(await decide(by, press('approve'))).toEqual({ ok: true, told: 'helper' });

@@ -55,13 +55,14 @@ describe('the open reviews', () => {
     const { value, at } = await reviews();
     expect(at).toBeGreaterThan(0);
     expect(value!.rows.map((r) => [r.number, r.group])).toEqual([[1, 'updates'], [7, 'progress'], [2, 'quiet'], [6, 'updates'], [8, 'quiet']]);
+    expect(value!.rows.map((r) => r.approval)).toEqual([null, true, null, null, null]);
     expect(value!.rows[1]).toEqual({
       owner: 'ada', repo: 'harbor', number: 7, pr: 107, title: 'Show the tides', branch: 'feat/tides', code: true, readiness: 'in_review', conflict: 'clean', at: expect.any(Number) as number,
       author: null, group: 'progress', approval: true, sessions: [],
     });
     expect(value!.rows[3]).toMatchObject({ pr: null, readiness: 'unknown', conflict: 'unknown', code: false });
-    // Once with the list, once with what the reviews themselves add.
-    expect(page.told).toEqual(['reviews', 'reviews']);
+    // With the list, with what those in progress add, and with the rest.
+    expect(page.told).toEqual(['reviews', 'reviews', 'reviews']);
   });
 
   it('are read page by page, and end where a page repeats without end', async () => {
@@ -69,16 +70,49 @@ describe('the open reviews', () => {
     expect((await reviews()).value!.rows).toHaveLength(10);
   });
 
-  it('are not known to need nobody before each was looked at, and past the newest 24', async () => {
-    const some = Array.from({ length: 25 }, (_, i) => i + 1);
-    entire.answer({ [listPath(1)]: { out: { items: [trail(90, { lastActivityAt: ago(20 * DAY) }), ...some.map((i) => trail(i, { lastActivityAt: ago(i * 60_000) }))] } } });
-    entire.answer(Object.fromEntries(some.map((i) => ['/api/v1/trails/gh/ada/harbor/' + String(i), { out: detail(i, {}, { approve: { state: 'unavailable' } }) }])));
-    page.reviews();
-    await new Promise<void>((go) => page.next.push(go));
-    const wanted = (r: Asked<Reviews>): Array<boolean | null> => r.value!.rows.map((row) => row.approval);
-    const before = page.reviews();
-    expect([before.asking, wanted(before)]).toEqual([true, [...some.map(() => null), false]]);
-    expect(wanted(await reviews())).toEqual([...some.slice(1).map(() => false), null, false]);
+  describe('are looked at one by one', () => {
+    const at = '/api/v1/trails/gh/ada/harbor/';
+    const old = (days: number): string => ago(days * DAY);
+    // In the order they are looked at: what moves, what is quiet, what only updates.
+    const list = [trail(1), trail(2, { lastActivityAt: old(20) }), trail(3, { lastActivityAt: old(30) }), trail(4, { branch: 'dependabot/x', lastActivityAt: ago(1000) })];
+    const four = { [listPath(1)]: { out: { items: list } }, ...Object.fromEntries([1, 2, 3, 4].map((i) => [at + String(i), { out: detail(i) }])) };
+    const wanted = (r: Asked<Reviews>): Record<number, boolean | null> => Object.fromEntries(r.value!.rows.map((row) => [row.number, row.approval]));
+    const looks = (): number[] => entire.asked().filter((a) => a.startsWith(at)).map((a) => Number(a.slice(at.length))).sort();
+    beforeEach(() => entire.answer(four));
+
+    it('and are not known to need nobody before that, past the most that are looked at, or when one cannot be asked', async () => {
+      page.stop();
+      page = entirePage(join(root, 'bin' + String(n)), root, { lookMax: 3 });
+      entire.answer({ [at + '2']: { code: 1, out: { status: 500, detail: 'x' } } });
+      page.reviews();
+      await new Promise<void>((go) => page.next.push(go));
+      expect([page.reviews().asking, wanted(page.reviews())]).toEqual([true, { 1: null, 2: null, 3: null, 4: null }]);
+      expect(wanted(await reviews())).toEqual({ 1: true, 2: null, 3: true, 4: null });
+    });
+
+    it.each<[string, number, boolean, object, number[]]>([
+      ['those in progress each time', 0, true, {}, [1]], ['one that has changed since', 0, true, { [listPath(1)]: { out: { items: [list[0], trail(2, { lastActivityAt: old(19) }), ...list.slice(2)] } } }, [1, 2]],
+      ['all after an hour', 3_600_000, true, {}, [1, 2, 3, 4]], ['all when the owner asks', 0, false, {}, [1, 2, 3, 4]],
+    ])('and again only when it can differ: %s', async (_, later, look, replies, again) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+      expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: true, 4: true });
+      const before = looks().length;
+      entire.answer({ ...replies, ...Object.fromEntries([1, 2, 3, 4].map((i) => [at + String(i), { out: detail(i, { ready_for_review: false }) }])) });
+      vi.setSystemTime(Date.now() + Math.max(later, 60_000));
+      page.reviews(!look);
+      const after = await reviews();
+      expect(looks().slice(before).length).toBe(again.length);
+      expect(wanted(after)).toEqual(Object.fromEntries([1, 2, 3, 4].map((i) => [i, !again.includes(i)])));
+    });
+
+    it('and after a decision that one alone', async () => {
+      await reviews();
+      const before = looks().length;
+      entire.answer({ [at + '3']: { out: detail(3, { ready_for_review: false }) } });
+      page.renew('Ada', 'harbor', 3, true);
+      expect(wanted(await reviews())).toEqual({ 1: true, 2: true, 3: false, 4: true });
+      expect(looks()).toHaveLength(before + 2);
+    });
   });
 
   it('name who made a change that is not the owner\'s', async () => {
@@ -97,6 +131,18 @@ describe('the open reviews', () => {
     broker = () => { throw new Error('the broker is not running'); };
     page.reviews(true);
     expect((await reviews()).value!.rows[0]!.sessions).toEqual([]);
+  });
+
+  it('name them for a quiet one too, and are complete only when the broker has answered', async () => {
+    entire.answer({ [listPath(1)]: { out: { items: [trail(7), trail(8, { branch: 'feat/boats', lastActivityAt: ago(15 * DAY) })] } }, '/api/v1/trails/gh/ada/harbor/8': { out: detail(8) } });
+    let go = (): void => {};
+    const held = new Promise<void>((release) => { go = release; });
+    broker = (msg) => (msg.action === 'list' ? held.then(() => ({ commits: [madeBy(1, ['on ' + String(msg.branch)])] })) : { peers: [], commits: [], handles: {} });
+    await vi.waitFor(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, true]));
+    await new Promise((next) => setImmediate(next));
+    expect(page.reviews().asking).toBe(true);
+    go();
+    expect((await reviews()).value!.rows.map((r) => r.sessions)).toEqual([['on feat/tides'], ['on feat/boats']]);
   });
 
   it.each<[string, Parameters<typeof detail> | null, boolean | null]>([
@@ -209,6 +255,22 @@ describe('one review', () => {
   };
   const commits = [madeBy(1, ['tide-writer'], { threads: [{ threadId: 4, label: 'Tides', named: true }, { threadId: 5, label: 'Other', named: false }] }), madeBy(2, ['tide-writer']), madeBy(3, ['reviewer'], { checkpoint: null })];
 
+  it.each([['its old name when it is deleted', { branch: null, original_branch: 'feat/tides', branch_state: 'deleted' }, 'feat/tides', 7], ['nothing when it has no name', { branch: null }, '', 0]])('is asked about by its branch: %s', async (_, more, branch, makers) => {
+    entire.answer({ ...whole, [REVIEW]: { out: detail(7, { status: 'merged', ...more }) } });
+    await reviews();
+    const status = broker;
+    const asked: unknown[] = [];
+    broker = (msg) => {
+      if (msg.action === 'list') asked.push(msg.branch);
+      return msg.action === 'list' ? { commits } : msg.action === 'sessions' ? { handles: {} } : status(msg);
+    };
+    const { value } = await review();
+    expect(value).toMatchObject({ branch, status: 'merged', commits: branch === '' ? 0 : 3 });
+    expect((value!.made as { list: unknown[] }).list).toHaveLength(makers);
+    expect(asked).toEqual(branch === '' ? [] : [branch]);
+    expect(entire.asked().filter((a) => a.includes('/sessions?'))).toEqual(branch === '' ? [] : [SESSIONS]);
+  });
+
   it('shows the change with all that belongs to it', async () => {
     entire.answer(whole);
     const status = broker;
@@ -261,7 +323,7 @@ describe('one review', () => {
 
   it.each<[string, Reply]>([['is in a stack that could not be looked up', { out: { stack: null, unavailable: true } }], ['has no answer about its stack', { code: 1, out: { status: 503, detail: 'x' } }]])(
     'has no Merge when it %s', async (_, stack) => {
-      entire.answer({ [STACK]: stack, [REVIEW]: { out: detail(7, {}, { merge: { state: 'enabled', reason: null } }) } });
+      entire.answer({ [STACK]: stack, [REVIEW]: { out: detail(7, {}, { merge: { state: 'enabled', reason: null } }, { gates: [] }) } });
       await reviews();
       expect((await review()).value).toMatchObject({ beneath: null, into: null, may: { merge: false, approve: true } });
     });
@@ -343,7 +405,10 @@ describe('what a change says', () => {
   const on = { state: 'enabled' };
   const off = { state: 'blocked', reason: 'x' };
   it.each<[string, Parameters<typeof detail>, string[]]>([
-    ['what Entire enables', [7, {}, { withdraw_approval: on, merge: on }], ['approve', 'withdraw', 'request', 'merge', 'memories']],
+    ['what Entire enables', [7, {}, { withdraw_approval: on, merge: on }, { gates: [approvals('passed', 1)] }], ['approve', 'withdraw', 'request', 'merge', 'memories']],
+    ['no merge while a gate is shut', [7, {}, { merge: on }], ['approve', 'request', 'memories']],
+    ['no merge of a draft', [7, { ready_for_review: false }, { merge: on }, { gates: [] }], ['approve', 'request', 'ready', 'memories']],
+    ['no merge that GitHub refuses', [7, {}, { merge: on }, { gates: [], forge_merge_block: { reason: 'blocked' } }], ['approve', 'request', 'memories']],
     ['a request for changes after an approval', [7, {}, { approve: { state: 'blocked', reason: 'already_approved' }, edit_memories: off }], ['request']],
     ['nothing when all is blocked', [7, {}, { approve: off, edit_memories: off }], []],
     ['ready for a draft', [7, { ready_for_review: false }, { approve: off, edit_memories: off }], ['ready']],
