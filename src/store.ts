@@ -2832,6 +2832,14 @@ export class Store {
     return rec === undefined ? null : toMessageRow(rec);
   }
 
+  // Both changed for a page that shows them.
+  unjoin(messageId: number, joins: number): void {
+    this.stmt('UPDATE messages SET joins = NULL WHERE id = ?').run(messageId);
+    for (const id of [joins, messageId]) {
+      this.stmt('UPDATE messages SET changed = (SELECT COALESCE(MAX(changed), 0) + 1 FROM messages WHERE changed IS NOT NULL) WHERE id = ?').run(id);
+    }
+  }
+
   setJoins(messageId: number, joins: number): void {
     this.stmt('UPDATE messages SET joins = ? WHERE id = ?').run(joins, messageId);
   }
@@ -2988,6 +2996,12 @@ export class Store {
   markAcked(messageId: number, recipient: string, now: number): void {
     this.stmt("UPDATE deliveries SET state = 'acknowledged', acked_at = ? WHERE message_id = ? AND recipient = ?")
       .run(now, messageId, recipient);
+  }
+
+  // An acknowledged delivery goes back to queued; false where it is in another state.
+  unread(messageId: number, recipient: string): boolean {
+    return this.stmt("UPDATE deliveries SET state = 'queued', sent_at = NULL, delivered_at = NULL, acked_at = NULL " +
+      "WHERE message_id = ? AND recipient = ? AND state = 'acknowledged'").run(messageId, recipient).changes === 1;
   }
 
   markReplied(messageId: number, recipient: string, now: number, latencyMs: number): void {

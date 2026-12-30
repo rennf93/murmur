@@ -663,7 +663,7 @@ const ARRIVES = `(async () => {
   const ask = (at) => {
     did.deliveries[0].state = 'acknowledged';
     // Overview shows its oldest questions.
-    murmurDemo.post(180, 'api-lead', 'Shall I tag it?', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'question', joins: did.id, at });
+    return murmurDemo.post(180, 'api-lead', 'Shall I tag it?', { [state.owner]: 'delivered' }, { inReplyTo: mine.id, kind: 'question', joins: did.id, at });
   };
   return { until, root, did, ask, conversation };
 })()`;
@@ -679,6 +679,37 @@ const LIVE = `run:(async () => {
   a.ask();
   await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
   if (card.isConnected) throw new Error('the card did not fold in');
+  if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
+})()`;
+// The question is closed unread: what it held gets its card back, and the box keeps the focus and the words.
+const GIVEN_BACK = `run:(async () => {
+  const a = await ${ARRIVES};
+  const { chatTo } = await import('/jump.js');
+  const q = a.ask();
+  const later = Array.from({ length: 12 }, (_, n) => murmurDemo.post(180, 'api-lead', 'Step ' + n + ' is done.', {}, { inReplyTo: a.root.id }));
+  chatTo(a.conversation(180, a.root.id), { conv: true });
+  const fold = await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
+  fold.open = true;
+  const box = await a.until('the box', () => document.querySelector('#tv-conv textarea'));
+  box.focus();
+  box.value = 'half a sentence';
+  const read = await a.until('a later card', () => document.querySelector('#conv-col #c-' + later[3].id));
+  // Rows out of sight have a guessed height until they are drawn: scrolls there until they have theirs.
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  for (let i = 0; i < 8; i++) await frame(); // the conversation is still going to where it lands
+  for (let i = 0; i < 4; i++) { read.scrollIntoView(); await frame(); }
+  const scroll = read.closest('.conv-scroll');
+  scroll.style.overflowAnchor = 'none'; // as in a browser that does not hold the place itself
+  const top = read.getBoundingClientRect().top;
+  const was = scroll.scrollTop;
+  a.did.deliveries[0].state = 'delivered';
+  q.deliveries[0].state = 'acknowledged';
+  delete q.joins;
+  murmurDemo.change(q);
+  await a.until('its card', () => document.querySelector('#conv-col article#c-' + a.did.id + '.waiting'));
+  for (let i = 0; i < 8; i++) await frame(); // the new card gets its height
+  if (fold.isConnected) throw new Error('the fold stayed');
+  if (Math.abs(read.getBoundingClientRect().top - top) > 1) throw new Error('what was being read moved');
   if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
 })()`;
 const JOINED_OVERVIEW = `run:(async () => {
@@ -698,6 +729,7 @@ const STATES = [
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
   ['joins-linked', 'chat/t180', '.msg', [JOINED('(q) => thread(q.threadId, q.joins)'), '#conv-col .msg-before[open]'], '#tv-conv'],
   ['joins-arrives', 'chat/t180', '.msg', [LIVE], '#tv-conv'],
+  ['joins-given-back', 'chat/t180', '.msg', [GIVEN_BACK], '#tv-conv'],
   ['joins-overview', 'overview', '.att', [JOINED_OVERVIEW], '.ans'],
   ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
   ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {

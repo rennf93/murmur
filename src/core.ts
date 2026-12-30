@@ -1778,8 +1778,20 @@ export class MurmurCore {
   // Marks the owner's copy done, as their ack would.
   private done(sessionId: number, open: { threadId: number; root: number; messageId: number }): void {
     const owner = this.store.listPeers().find((p) => p.isOwner)!.handle;
+    this.takeBack(owner, open.messageId);
     this.markDone(owner, open.messageId);
     this.store.dropOpenQuestion(sessionId, open.threadId, open.root);
+  }
+
+  // A question the owner never dealt with is closed for them: what it took in waits again, as if never taken.
+  private takeBack(owner: string, questionId: number): void {
+    const joins = this.store.joinsOf([questionId]).get(questionId);
+    if (joins === undefined || !this.waitsOn(questionId, owner) || !this.store.unread(joins, owner)) {
+      return;
+    }
+    this.store.unjoin(questionId, joins);
+    const { threadId } = this.store.messageById(joins)!;
+    this.events.onStateChange({ threadId, recipient: owner, from: 'acknowledged', to: 'queued' });
   }
 
   private markDone(owner: string, messageId: number): void {

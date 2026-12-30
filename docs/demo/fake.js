@@ -86,9 +86,10 @@ function post(threadId, sender, body, to, o = {}) {
   return m;
 }
 
-function stream(m) {
+// change: a message that is shown already has something new.
+function stream(m, type = 'message') {
   const data = JSON.stringify({ ...full(m), recipients: m.deliveries.map((d) => d.recipient) });
-  for (const s of streams) s.emit(data);
+  for (const s of streams) s.emit(type, data);
 }
 
 const homeOf = (handle) => groups.find((g) => g.members.includes(handle))?.name ?? null;
@@ -1611,16 +1612,16 @@ window.fetch = async (path, o = {}) => {
 window.EventSource = class {
   static CLOSED = 2;
   readyState = 1;
-  listeners = [];
+  listeners = { message: [], change: [] };
   constructor() {
     streams.add(this);
     setTimeout(() => this.onopen && this.onopen(), 0);
   }
   addEventListener(type, fn) {
-    if (type === 'message') this.listeners.push(fn);
+    this.listeners[type]?.push(fn);
   }
-  emit(data) {
-    for (const fn of this.listeners) fn({ data });
+  emit(type, data) {
+    for (const fn of this.listeners[type]) fn({ data });
   }
   close() {
     this.readyState = 2;
@@ -1705,5 +1706,5 @@ if (saved) {
   for (const [id] of due) setTimeout(() => answerNow(id), 2500);
 }
 
-window.murmurDemo = { routes: Object.keys(ROUTES), tell, post };
+window.murmurDemo = { routes: Object.keys(ROUTES), tell, post, change: (m) => stream(m, 'change') };
 })();

@@ -4825,6 +4825,55 @@ describe('a session asking its user', () => {
       expect(store.openQuestions(id).map((q) => q.messageId)).toEqual([open()]);
     });
 
+    const boot = (machine: string, pid: number): HostRef => ({ ...alive(pid), machine, machineName: 'studio', machineFingerprint: 'f1', machineUptime: 1 });
+    const start = (cli: string, host: HostRef): number => core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: cli, host }).id;
+    type Way = [turn: 'thread' | 'channel', way: string, open: () => void, close: () => void];
+    const ways: Way[] = (['thread', 'channel'] as const).flatMap((turn) => [
+      [turn, 'a typed prompt or the end of its session', () => undefined, () => core.settleAsk(id)],
+      [turn, 'a reboot', () => { id = start('old', boot('boot-1', 21)); }, () => { advance(60 * 60 * 1000); start('new', boot('boot-2', 22)); }],
+      [turn, 'a new question in its place', () => undefined, () => {
+        core.startTurn(id, turn === 'thread' ? store.messageById(store.messageById(open()!)!.inReplyTo!)!.id : null);
+        core.askOwner(id, 'Tag a release?');
+      }],
+    ] satisfies Way[]);
+    const owners = [
+      ['still waits', () => undefined, 'queued', false],
+      ['was answered', (q: number) => { core.reply('boss', { messageId: q, body: 'yes' }); }, 'acknowledged', true],
+      ['was marked done', (q: number) => { core.read('boss', [q]); core.ack('boss', [q]); }, 'acknowledged', true],
+      ['still waits while the owner answered what it holds', (_q: number, said: number) => { core.reply('boss', { messageId: said, body: 'good' }); }, 'replied', true],
+    ] as const;
+    const table = ways.flatMap(([turn, way, before, close]) => owners.map(([what, owner, after, holds]) => [turn, way, what, before, close, owner, after, holds] as const));
+
+    it.each(table)('under a %s, closed by %s, a question that %s', (turn, _way, _what, before, close, owner, after, holds) => {
+      before();
+      const first = told();
+      core.startTurn(id, turn === 'thread' ? first : null);
+      const said = answer(first);
+      core.askOwner(id, 'Ship it?');
+      const q = open()!;
+      expect(joinsOf(q)).toBe(said);
+      owner(q, said);
+      close();
+      expect([state(said), joinsOf(q)]).toEqual([after, holds ? said : undefined]);
+    });
+
+    it('gives back what a question took in as if never taken: unread after a restart, changed for the page, never what the phone asks about', () => {
+      const { said } = answered();
+      core.askOwner(id, 'Ship it?');
+      const q = open()!;
+      const from = store.lastChange();
+      core.settleAsk(id);
+      expect(store.db.prepare('SELECT delivered_at, acked_at FROM deliveries WHERE message_id = ?').get(said)).toEqual({ delivered_at: null, acked_at: null });
+      expect(core.tail(q, undefined, from, true).changed!.map((m) => m.id)).toEqual([said, q]);
+      expect(changes).toContainEqual(expect.objectContaining({ recipient: 'boss', from: 'acknowledged', to: 'queued' }));
+      // It asks nothing, so it starts no notification.
+      expect(store.waitingOwner('boss')).toEqual([]);
+      expect(core.inbox('boss', true).unreadTotal).toBe(1);
+      store.close();
+      store = Store.open(dbPath);
+      expect(state(said)).toBe('queued');
+    });
+
     it('counts the turn of each session of a handle by itself', () => {
       const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) }).id;
       store.updateSession(other, { turnFrom: 0 });

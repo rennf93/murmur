@@ -426,13 +426,14 @@ describe('the answers in Chat', () => {
     Object.assign(state, { owner: 'you', skew: 0, thread: { id: 1, messages: [m, ...(earlier ? [earlier] : [])], waits: new Map() } });
     const cards = await load<{ card: (m: Message, o?: object) => Fake; folded: (list: Message[]) => { shown: Message[]; before: Map<number, Message> }; linkTalk: (talk: object) => void }>('cards.js');
     const replies: unknown[] = [];
-    cards.linkTalk({ reply: (_: Message, o: unknown) => replies.push(o) });
+    let synced = 0;
+    cards.linkTalk({ reply: (_: Message, o: unknown) => replies.push(o), sync: () => { synced += 1; } });
     const { shown, before } = cards.folded(earlier ? [earlier, m] : [m]);
     view.append(...shown.map((x) => cards.card(x, { before: before.get(x.id) })));
     (await load<{ connectSSE: () => void }>('stream.js')).connectSSE();
     const acts = (): Fake => view.querySelector('.msg-acts')!;
     return {
-      view, sent, asked, replies, toasts: () => toasts.textContent,
+      synced: () => synced, view, sent, asked, replies, toasts: () => toasts.textContent,
       labels: () => acts().querySelectorAll('button').map((b) => b.textContent),
       press: async (name: string) => {
         const b = acts().querySelectorAll('button').find((x) => x.textContent.startsWith(name))!;
@@ -465,6 +466,10 @@ describe('the answers in Chat', () => {
     // What became of it arrives: the fold takes it, and the question's own text stays as it is.
     await p.change(did);
     expect(p.view.querySelector('.msg-body')!.textContent).toContain('And the other one?');
+    // The question no longer holds it: the conversation is read again.
+    const before = p.synced();
+    await p.change({ joins: undefined });
+    expect([before, p.synced()]).toEqual([0, 1]);
   });
 
   it('keeps the card of a conversation\'s first message, which a question under it took in', async () => {

@@ -222,9 +222,34 @@ async function sync() {
   if (state.thread !== t || t.conv?.root !== root) return;
   for (const fresh of data.messages) {
     const known = t.conv.messages.find((x) => x.id === fresh.id);
+    if (known?.joins && !fresh.joins) release(known);
     if (known) takeFresh(known, fresh);
     else add(root, fresh);
   }
+}
+/** Puts cards into the conversation in place of `gone`: what is on screen stays where it was. */
+function inPlace(scroll, col, gone, put) {
+  const seen = (n) => n !== gone && n.id !== 'conv-count' && n.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top;
+  const anchor = !gone || nearBottom(scroll) ? null : [...col.children].find(seen);
+  const top = anchor?.getBoundingClientRect().top;
+  gone?.remove();
+  put();
+  if (anchor) settle(() => { scroll.scrollTop += anchor.getBoundingClientRect().top - top; }); // the new card's height is a guess until drawn
+}
+/** A question was closed unread: what it held gets its own card again. */
+function release(question) {
+  const t = state.thread;
+  const id = question.joins;
+  delete question.joins;
+  const col = $('#conv-col', el.view);
+  const fold = $('#c-' + id, col);
+  if (!fold) return;
+  const held = fold.contains(document.activeElement);
+  const talk = folded(t.conv.messages);
+  const node = talkCard(talk, talk.shown.findIndex((m) => m.id === id));
+  inPlace($('.conv-scroll', el.view), col, fold, () => col.insertBefore(node, $('#c-' + question.id, col)));
+  if (held) $('button', node)?.focus({ preventScroll: true });
+  fit(node);
 }
 /** One more reply in the open conversation. */
 function add(root, m) {
@@ -242,14 +267,11 @@ function add(root, m) {
   // A question takes the card of what was sent before it: what is on screen stays where it was, and so does the focus.
   const gone = talk.before.has(m.id) ? $('#c-' + m.joins, el.view) : null;
   const held = gone?.contains(document.activeElement);
-  const seen = (n) => n !== gone && n.id !== 'conv-count' && n.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top;
-  const anchor = gone && !stick ? [...col.children].find(seen) : null;
-  const top = anchor?.getBoundingClientRect().top;
-  gone?.remove();
   const next = talk.shown[at + 1];
-  col.insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
-  $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
-  if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+  inPlace(scroll, col, gone, () => {
+    col.insertBefore(node, next ? $('#c-' + next.id, el.view) : null);
+    $('#conv-count', el.view).replaceWith(countLine(list.length - 1));
+  });
   if (held) $('summary', node).focus({ preventScroll: true });
   fit(node);
   aim(t);

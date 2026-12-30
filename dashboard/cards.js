@@ -308,6 +308,7 @@ export async function showEdit(m) {
   const t = state.thread;
   const known = [...t.messages, ...(t.conv?.messages || [])].filter((x) => x.id === m.id);
   for (const x of known) paintBody(x, m.body);
+  if (!m.joins && known.some((x) => x.joins)) talk?.sync(); // it gave back what it took in: read again
 }
 
 /* ---------- what arrives ---------- */
