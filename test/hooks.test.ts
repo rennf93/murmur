@@ -16,6 +16,7 @@ import type { HostInfo } from '../src/proc.js';
 import { LineReader, MAX_BODY_CHARS, bellText } from '../src/protocol.js';
 import type { ClientMessage, HookEvent, RegisterResult, SendResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
+import { fromChild } from './fixtures/tools.js';
 
 // runHook against a live broker. Every scenario passes an explicit env
 // object so nothing here depends on, or leaks into, the real environment.
@@ -602,7 +603,7 @@ describe('the commits to look for after a turn', () => {
     writeFileSync(cli, 'require("fs").writeFileSync(' + JSON.stringify(seen + '.part') + ', JSON.stringify(process.argv.slice(2))); require("fs").renameSync(' + JSON.stringify(seen + '.part') + ', ' + JSON.stringify(seen) + ');');
     const work = { client: 'claude' as const, cwd: '/srv/api', cliSessionId: 's1', ask };
     startWork(cli, work);
-    await vi.waitFor(() => expect(existsSync(seen)).toBe(true), { interval: 5, timeout: 900 });
+    await fromChild(() => expect(existsSync(seen)).toBe(true));
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['work', JSON.stringify(work)]);
   });
 

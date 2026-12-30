@@ -96,9 +96,9 @@ export const onlineMemory = (n: number, more: Record<string, unknown> = {}): obj
   provenance: [{ sessionId: '', commit: '' }, { sessionId: 'session-1', commit: SHA(1) }], ...more,
 });
 
-// Waits without a sleep; `tick` moves a fake clock meanwhile. It gives up, so that no loop outlives its test.
+// Waits without a sleep; `tick` moves a fake clock meanwhile. It gives up after a minute, so that no loop outlives its test.
 export async function until(ok: () => boolean, tick: () => void = () => {}): Promise<void> {
-  for (const end = performance.now() + 5000; !ok(); tick()) {
+  for (const end = performance.now() + 60_000; !ok(); tick()) {
     if (performance.now() > end) throw new Error('nothing more happens');
     await new Promise((go) => setImmediate(go));
   }

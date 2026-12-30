@@ -6,7 +6,7 @@ import { changeOf, takenAlong } from '../src/entire-view.js';
 import type { Asked, Review, Reviews } from '../src/entire-view.js';
 import { ACCOUNT, DAY, FACT_ID, ID, SHA, ago, approvals, detail, entirePage, fakeService, gate, listPath, onlineMemory, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
-import { newRepo } from './fixtures/tools.js';
+import { fromChild, newRepo } from './fixtures/tools.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mev-')));
 const checkout = join(root, 'harbor');
@@ -147,7 +147,7 @@ describe('the open reviews', () => {
     const hold = (): Promise<void> => new Promise((release) => { go = release; });
     let held = hold();
     broker = (msg) => (msg.action === 'list' ? held.then(() => ({ commits: [madeBy(1, ['on ' + String(msg.branch)])] })) : { peers: [], commits: [], handles: {} });
-    await vi.waitFor(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, true]));
+    await fromChild(() => expect(page.reviews().value?.rows.map((r) => r.approval)).toEqual([true, true]));
     await new Promise((next) => setImmediate(next));
     expect(page.reviews().asking).toBe(true);
     go();
@@ -156,7 +156,7 @@ describe('the open reviews', () => {
     expect(value!.rows.map((r) => r.sessions)).toEqual(both);
     held = hold();
     page.reviews(true);
-    await vi.waitFor(() => expect(page.reviews().value).not.toBe(value));
+    await fromChild(() => expect(page.reviews().value).not.toBe(value));
     expect([page.reviews().asking, page.reviews().value!.rows.map((r) => r.sessions)]).toEqual([true, both]);
     go();
     await reviews();

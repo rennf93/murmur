@@ -1806,6 +1806,8 @@ describe('the conversation of a message', () => {
     const question = appendMessage(first, { sender: 'ann', kind: 'question' }).id;
     const other = appendMessage(own, { sender: 'ann', kind: 'question' }).id;
     store.close();
+    // Before the 20,000: each column that goes writes the whole table again.
+    asVersion5();
     const raw = new Database(dbPath);
     const insert = raw.prepare("INSERT INTO messages (thread_id, seq, sender, body, delivered_body, truncated, refs_json, mode, is_reply, in_reply_to, created_at) VALUES (?, ?, 'ann', 'b', 'b', 0, '[]', 'push', ?, ?, 1)");
     raw.transaction(() => {
@@ -1820,12 +1822,9 @@ describe('the conversation of a message', () => {
     for (const session of ['one', 'two']) {
       raw.prepare("INSERT INTO sessions (client, cli_session_id, handle, host_pid, host_start, started_at, updated_at) VALUES ('claude', ?, 'ann', 1, ?, 1, 1)").run(session, session);
     }
-    raw.close();
-    asVersion5();
-    const old = new Database(dbPath);
-    old.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (1, ' +
+    raw.exec('INSERT INTO open_questions (session_id, thread_id, message_id, fresh, window) VALUES (1, ' +
       String(first) + ', ' + String(question) + ', 0, 0), (2, ' + String(own) + ', ' + String(other) + ', 1, 1)');
-    old.close();
+    raw.close();
     const from = performance.now();
     store = Store.open(dbPath);
     expect(performance.now() - from).toBeLessThan(1000);

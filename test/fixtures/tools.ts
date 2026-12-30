@@ -72,6 +72,9 @@ export function checkpointRef(dir: string, id: string, files: Record<string, str
 
 export const textOf = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 
+// Waits for what a process of its own does. How long that takes depends on the computer, so the minute only ends a wait for nothing.
+export const fromChild = <T>(check: () => T): Promise<T> => vi.waitFor(check, { interval: 5, timeout: 60_000 });
+
 // Lets a tool's time run out only once ready says so: how long it takes to start depends on the computer.
 // The caller faked the timers before it started the tool.
 export async function runOut(ready: () => boolean, ms: number): Promise<void> {
