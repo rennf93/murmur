@@ -54,16 +54,21 @@ describe('one list of what looks like a key', () => {
     expect([secret(text), hideKeys(text)]).toEqual([false, text]);
   });
 
-  it('takes no noticeable time on 180,000 characters of near-matches', () => {
+  it('takes time in step with the length on 180,000 characters of near-matches', () => {
     const near = ['a1B', 'a-', 'eyJ-', 'xoxb-', 'password is ', '1234567890:', '://a:', 'key ', 'token = ', '-----BEGIN ', 'sk-', 'basic ', ' '];
-    const from = performance.now();
-    for (const part of near) {
-      const text = part.repeat(Math.ceil(180_000 / part.length));
-      secret(text);
-      hideKeys(text);
-      oneLine(text);
-    }
-    expect(performance.now() - from).toBeLessThan(900);
+    const spent = (length: number): number => {
+      const from = process.cpuUsage();
+      for (const part of near) {
+        const text = part.repeat(Math.ceil(length / part.length));
+        secret(text);
+        hideKeys(text);
+        oneLine(text);
+      }
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    // Against an eighth of it, so that the speed of the computer does not count: 8 times the time, and 64 where a pattern starts over at each character.
+    expect(spent(180_000) / spent(22_500)).toBeLessThan(24);
   });
 });
 

@@ -10,6 +10,8 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'mc-')));
 const env = { PATH: process.env.PATH, HOME: join(root, 'user'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-03-10T12:00:00Z');
+// git gets a minute here: on a busy computer its usual 5 s can pass before it has started.
+const AT_NOW = { now: NOW, limitMs: 60_000 };
 // The commit of the fixture was made an hour ago, the repository picked two days ago.
 const MADE = NOW - 3_600_000;
 const SINCE = NOW - 2 * DAY;
@@ -51,7 +53,7 @@ function home(lines: Array<Line | string>, repos = [picked(one)]): string {
     : JSON.stringify({ event: line[0], at: line[1], session: 's1', shared: join(one, '.git'), by: null, ...line[2] }))).join('\n') + '\n');
   return dir;
 }
-const run = (dir: string, days?: number): ReturnType<typeof compare> => compare(dir, { now: NOW, env, ...(days === undefined ? {} : { days }) });
+const run = (dir: string, days?: number): ReturnType<typeof compare> => compare(dir, { ...AT_NOW, env, ...(days === undefined ? {} : { days }) });
 
 type Row = 'both' | 'missed' | 'early' | 'entireOwn';
 const BEFORE = MADE - 1000;
@@ -121,14 +123,14 @@ describe('a session of another computer', () => {
     ['no folder of transcripts', { missed: 2, elsewhere: 1 }, null, []],
   ])('%s', async (_name, counts, sessions, lines) => {
     const dir = claude(sessions);
-    const got = await compare(home(lines), { now: NOW, env: { ...env, CLAUDE_CONFIG_DIR: dir } });
+    const got = await compare(home(lines), { ...AT_NOW, env: { ...env, CLAUDE_CONFIG_DIR: dir } });
     expect({ missed: got.missed.length, elsewhere: got.elsewhere }).toEqual(counts);
   });
 
   it("looks in the user's own folder unless Claude is told another", async () => {
     const user = mkdtempSync(join(root, 'user-'));
     renameSync(claude(['s2']), join(user, '.claude'));
-    expect((await compare(home([]), { now: NOW, env: { ...env, HOME: user } })).elsewhere).toBe(2);
+    expect((await compare(home([]), { ...AT_NOW, env: { ...env, HOME: user } })).elsewhere).toBe(2);
   });
 });
 
