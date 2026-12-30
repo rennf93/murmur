@@ -188,16 +188,38 @@ describe('compactions and context', () => {
     expect(await readerFor('claude', 's.jsonl').read()).toEqual({ record: 's', model: 'opus', days: [] });
   });
 
-  it('counts the compactions of a Codex main rollout and reads its context', async () => {
-    const main = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
-    const compacted = JSON.stringify({ timestamp: NOON, type: 'compacted', payload: {} });
-    const step = JSON.stringify({ timestamp: NOON, type: 'event_msg', payload: { type: 'token_count', info: {
-      total_token_usage: { total_tokens: 100 }, last_token_usage: { total_tokens: 100, cached_input_tokens: 40, input_tokens: 90 } } } });
-    write(main, [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), step, compacted, JSON.stringify({ type: 'compacted', payload: {} })]);
-    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } }), compacted]);
-    const report = await readerFor('codex', main).read();
-    expect([report.context, report.days[0]!.compactions]).toEqual([90, 1]);
+  const MAIN = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-main.jsonl';
+  const START = JSON.stringify({ type: 'session_meta', payload: { session_id: 'one' } });
+  const compacted = (timestamp?: string): string => JSON.stringify({ timestamp, type: 'compacted', payload: {} });
+
+  it('counts the compactions of a Codex main rollout only', async () => {
+    write(MAIN, [START, codexStep({ at: NOON, last: { total: 100, cached: 40, input: 90 }, total: 100 }), compacted(NOON), compacted()]);
+    write('sessions/2026/12/23/rollout-2026-12-23T09-00-00-sub.jsonl', [START, compacted(NOON)]);
+    expect((await readerFor('codex', MAIN).read()).days[0]!.compactions).toBe(1);
   });
+
+  // The lines of one record, by when they were written: minutes after noon.
+  type Line = ['answer', number, number] | ['compaction', number];
+  const at = (minutes: number): string => new Date(Date.parse(NOON) + minutes * 60_000).toISOString();
+  const programs: Array<[string, string, (lines: Line[]) => string[]]> = [
+    ['claude', 's.jsonl', (lines) => lines.map((l, i) => (l[0] === 'compaction' ? boundary(at(l[1])) : claudeAnswer({ ...A1, id: 'm' + String(i), at: at(l[1]), input: l[2], write: 0, read: 0 })))],
+    ['codex', MAIN, (lines) => [START, ...lines.map((l, i) => (l[0] === 'compaction' ? compacted(at(l[1])) : codexStep({ at: at(l[1]), last: { total: l[2] + 1, cached: 0, input: l[2] }, total: 1000 + i })))]],
+  ];
+  it.each(programs.flatMap(([client, name, record]) => ([
+    ['the size of the newest answer', [['answer', 0, 90], ['answer', 1, 95]], 95],
+    ['0 from a compaction on', [['answer', 0, 90], ['compaction', 1]], 0],
+    ['0 while a line after it holds no size', [['answer', 0, 90], ['compaction', 1], ['answer', 2, 0]], 0],
+    ['0 while a line after it is older', [['answer', 0, 90], ['compaction', 2], ['answer', 1, 91]], 0],
+    ['the size of the next answer', [['answer', 0, 90], ['compaction', 1], ['answer', 2, 7]], 7],
+  ] satisfies Array<[string, Line[], number]>).map(([what, lines, context]) => [client, what, name, record(lines), context] as const)))(
+    '%s: the context is %s', async (client, _what, name, lines, context) => {
+      // Read on from an earlier look, as while the session runs.
+      write(name, lines.slice(0, 2));
+      const reader = readerFor(client, name);
+      await reader.read();
+      write(name, lines);
+      expect((await reader.read()).context).toBe(context);
+    });
 });
 
 describe('a Codex record', () => {
