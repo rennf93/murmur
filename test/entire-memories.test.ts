@@ -11,7 +11,11 @@ import type { Reply, Stand } from './fixtures/entire-service.js';
 const root = mkdtempSync(join(tmpdir(), 'mem-'));
 const gh = join(root, 'data', 'repos', 'gh');
 const MANY = Array.from({ length: 48 }, (_, i) => 'pier' + String(i));
-const checkout = (name: string): { dir: string; shared: string; name: string } => ({ dir: join(root, name), shared: join(root, name, '.git'), name: 'ada/' + name });
+// One folder for both spellings of a name.
+const checkout = (name: string): { dir: string; shared: string; name: string } => {
+  const dir = join(root, name.toLowerCase());
+  return { dir, shared: join(dir, '.git'), name: 'ada/' + name };
+};
 const connect = (name: string, id: number, more: object = {}): void => {
   mkdirSync(join(gh, 'ada', name), { recursive: true });
   writeFileSync(join(gh, 'ada', name, 'hosted.json'), JSON.stringify({ repo_id: ID(id), base_url: 'https://aws-eu-west-1.api.example.com', ...more }));

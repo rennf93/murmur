@@ -45,7 +45,11 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const checkouts = (names: string[]): Array<{ dir: string; shared: string; name: string }> => names.map((n) => ({ dir: join(root, n), shared: join(root, n), name: 'ada/' + n }));
+// One folder for both spellings of a name.
+const checkouts = (names: string[]): Array<{ dir: string; shared: string; name: string }> => names.map((n) => {
+  const dir = join(root, n.toLowerCase());
+  return { dir, shared: dir, name: 'ada/' + n };
+});
 const waiting = (n: number): Reply => ({ out: { checkpoints: Array.from({ length: n }, (_, i) => ({ checkpoint_id: 'c' + String(i) })) } });
 const facts = (n: number, served: string | null = '2026-12-30T01:00:00Z'): Reply => ({ out: { totals: { facts: n }, vitality: { last_served_at: served } } });
 const session = (id: string, repoName: string, more: object = {}): object => ({ sessionId: id, repo_full_name: repoName, displayName: 'Tides', agent: 'Claude Code', lastActivityAt: ago(DAY), ...more });
