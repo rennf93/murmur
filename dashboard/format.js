@@ -91,6 +91,10 @@ export const PRES_WORD = { busy: 'working', idle: 'idle', online: 'online', offl
 const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
 /** A client the way people know it; one not listed as it is. */
 export const clientName = (c) => (c ? CLIENTS[c] || c : '');
+/** The handle, where the display name does not already say it. */
+export const handleApart = (p) => (p.display && p.display !== p.handle ? p.handle : null);
+/** The line under a session's name in a list: always the client first. */
+export const underName = (p) => [p.isOwner ? 'Owner' : clientName(p.client) || 'Unknown client', handleApart(p)].filter(Boolean).join(' \u00b7 ');
 export const PRES_ORDER = { busy: 0, idle: 1, online: 2, 'presumed-offline': 3, offline: 4 };
 export const isLive = (p) => p.presence === 'busy' || p.presence === 'idle' || p.presence === 'online';
 export function peerSince(p) {

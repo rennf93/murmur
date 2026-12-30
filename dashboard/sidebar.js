@@ -1,7 +1,7 @@
 /* The people and groups: a tab of the thread list, and the line under all three. */
 import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { PRES_WORD, clientName, fmtN, folderOf, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
+import { PRES_WORD, clientName, fmtN, folderOf, fullName, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
 import { openKeys, openMenu } from './windows.js';
 import { openThread } from './jump.js';
 import { openComposer } from './compose.js';
@@ -30,7 +30,7 @@ function peerLine(p) {
   const unread = you && state.inbox ? state.inbox.unreadTotal : (p.unanswered ?? p.unread);
   const since = peerSince(p);
   const place = [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' \u00b7 ');
-  const full = (you ? 'You (' + p.handle + ')' : (p.display ? p.display + ' (' + p.handle + ')' : p.handle)) + (p.cwd ? '\n' + p.cwd : '')
+  const full = (you ? 'You (' + p.handle + ')' : fullName(p.handle)) + (p.cwd ? '\n' + p.cwd : '')
     + (p.machine ? '\n' + p.machine : '');
   const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';

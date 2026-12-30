@@ -1093,6 +1093,28 @@ const HIGH = (selector) => `run:(() => {
   if (!document.querySelector(${JSON.stringify(selector)}) || low.length) throw new Error('too low to tap: ' + JSON.stringify(low));
 })()`;
 // Every address the page asks, noted before the demo puts its own fetch in place.
+// The client of every session is said, with a display name or without: in a row under the name, on a card in the same facts as on every other.
+const SAME_FACTS = `run:(async () => {
+  const at = (sel, name) => [...document.querySelectorAll(sel)].find((n) => n.querySelector('.who-name')?.textContent === name);
+  const under = (sel, name) => at(sel, name)?.querySelector('.who small')?.textContent;
+  const is = (what, said, wanted) => { if (said !== wanted) throw new Error(what + ' says ' + said + ', not ' + wanted); };
+  is('a row without a display name', under('.tbl tbody tr', 'schema-check'), 'Claude Code');
+  is('a row whose display name is its handle', under('.tbl tbody tr', 'web-builder'), 'Claude Code');
+  is('a row with another display name', under('.tbl tbody tr', 'API reviewer'), 'Hummin \\u00b7 reviewer');
+  const shown = [...at('.tbl tbody tr', 'schema-check').querySelectorAll('.who small')].filter((n) => n.offsetHeight).length;
+  if (shown !== 1) throw new Error(shown + ' lines under a name in the table');
+  [...document.querySelectorAll('[role=radio]')].find((n) => n.textContent === 'Cards').click();
+  for (let i = 0; i < 200 && !document.querySelector('.card-box'); i++) await new Promise((next) => setTimeout(next, 25));
+  is('a card whose display name is its handle', under('.card-box', 'web-builder'), undefined);
+  is('a card with another display name', under('.card-box', 'API reviewer'), 'reviewer');
+  const cards = [...document.querySelectorAll('.card-box')];
+  if (cards.length < 5) throw new Error('only ' + cards.length + ' cards');
+  for (const card of cards) {
+    is('the card of ' + card.querySelector('.who-name').textContent, [...card.querySelectorAll('dt')].map((n) => n.textContent).join(), 'Client,Machine,Folder,Groups,Unanswered,Compacted');
+    const drop = (c) => Math.round(c.querySelector('dt').getBoundingClientRect().top - c.getBoundingClientRect().top);
+    is('where the facts begin on ' + card.querySelector('.who-name').textContent, drop(card), drop(cards[0]));
+  }
+})()`;
 const NOTED = `window.__asked = [];
   let real = window.fetch;
   Object.defineProperty(window, 'fetch', { configurable: true, get: () => real,
@@ -1188,6 +1210,7 @@ const STATES = [
   ...DECIDING,
   ...MEMORY_STATES,
   ['health-same-rows', 'health', '.mach', [SAME_ROWS]],
+  ['sessions-names', 'sessions?demo=names', '.tbl tbody tr', [SAME_FACTS]],
   ['press-health', 'health', '.mach .plus', ['changing:health .mach .plus']],
   ['press-people', 'chat?list=people', '.peer-more', ['changing:people .peer-more']],
   ['press-list', 'chat?list=threads', '#kind-btn', ['changing:list #kind-btn']],
