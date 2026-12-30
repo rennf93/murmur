@@ -1,5 +1,5 @@
 // A stand-in for the entire command that answers by its words, and invented answers in the shapes Entire's service gives.
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EntirePage } from '../../src/entire-view.js';
 import type { Asked, EntirePageOptions } from '../../src/entire-view.js';
@@ -24,6 +24,7 @@ export const DAY = 86_400_000;
 export const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
 
 // A question by its path, after its method where that is not GET; any other command by its words. What has no answer is not found.
+// An answer of one folder only goes under its name: 'harbor: brain path'.
 export function fakeService(bin: string): { answer: (replies: Record<string, Reply>) => void; calls: () => Call[]; asked: () => string[] } {
   const file = join(bin, 'entire.answers.json');
   let all: Record<string, Reply> = {};
@@ -34,7 +35,7 @@ export function fakeService(bin: string): { answer: (replies: Record<string, Rep
   answer({});
   const { calls } = fakeTool(bin, 'entire', `const key = ${String(keyOf)}(args);
 const all = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8'));
-const reply = all[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
+const reply = all[require('path').basename(process.cwd()) + ': ' + key] ?? all[key] ?? { code: 1, out: { title: 'Not Found', status: 404, detail: 'not found' } };
 if (reply.then) fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ ...all, ...reply.then }));
 if (reply.err) process.stderr.write(reply.err);
 if (reply.out !== undefined) process.stdout.write(typeof reply.out === 'string' ? reply.out : JSON.stringify(reply.out));
@@ -92,12 +93,20 @@ export const onlineMemory = (n: number, more: Record<string, unknown> = {}): obj
   provenance: [{ sessionId: '', commit: '' }, { sessionId: 'session-1', commit: SHA(1) }], ...more,
 });
 
+// Waits without a sleep; `tick` moves a fake clock meanwhile. It gives up, so that no loop outlives its test.
+export async function until(ok: () => boolean, tick: () => void = () => {}): Promise<void> {
+  for (const end = performance.now() + 5000; !ok(); tick()) {
+    if (performance.now() > end) throw new Error('nothing more happens');
+    await new Promise((go) => setImmediate(go));
+  }
+}
+
 // The page's half in the dashboard, on a stand-in for entire in `bin` and a broker that knows nothing.
 export function entirePage(bin: string, home: string, more: Partial<EntirePageOptions> = {}): EntirePage & { told: string[]; next: Array<() => void> } {
   const told: string[] = [];
   const next: Array<() => void> = [];
   const page = new EntirePage({
-    env: { PATH: bin + ':' + process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null' }, dirs: [], limitMs: 20_000,
+    env: { PATH: bin + ':' + process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null' }, dirs: [], limitMs: 20_000, brainMs: 20_000, batchMs: 0, home: join(bin, 'murmur'),
     request: async <T>() => ({ peers: [], commits: [], handles: {} }) as T,
     changed: (part) => {
       told.push(part);
@@ -114,4 +123,29 @@ export async function settled<T>(page: { next: Array<() => void> }, look: () => 
     if (!got.asking) return got;
     await new Promise<void>((go) => page.next.push(go));
   }
+}
+
+export interface Stand {
+  entire: ReturnType<typeof fakeService>;
+  page: ReturnType<typeof entirePage>;
+  broker: (msg: Record<string, unknown>) => unknown;
+  // `tick` moves a fake clock meanwhile.
+  settled<T>(look: () => Asked<T>, tick?: () => void): Promise<Asked<T>>;
+}
+
+// A page of its own in front of a stand-in of its own; `vars` are added to its environment.
+export function stand(root: string, more: Partial<EntirePageOptions> = {}, vars: NodeJS.ProcessEnv = {}): Stand {
+  const bin = mkdtempSync(join(root, 'bin'));
+  const page = entirePage(bin, root, { request: async <T>(msg: object) => made.broker(msg as Record<string, unknown>) as T, ...more });
+  Object.assign(page.set.env!, vars);
+  const made: Stand = {
+    entire: fakeService(bin), page,
+    broker: () => ({ peers: [], commits: [], handles: {} }),
+    async settled(look, tick) {
+      if (tick === undefined) return settled(page, look);
+      await until(() => !look().asking, tick);
+      return look();
+    },
+  };
+  return made;
 }

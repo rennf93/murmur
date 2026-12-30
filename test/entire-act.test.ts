@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decide, decisionOf } from '../src/entire-act.js';
 import type { Decision } from '../src/entire-act.js';
-import { ID, SHA, approvals, detail, entirePage, fakeService, listPath, project, settled, signedIn, signedOut, trail } from './fixtures/entire-service.js';
+import { ID, SHA, approvals, detail, entirePage, fakeService, listPath, project, settled, signedIn, signedOut, trail, until } from './fixtures/entire-service.js';
 import type { Reply } from './fixtures/entire-service.js';
 import { runOut } from './fixtures/tools.js';
 
@@ -159,9 +159,9 @@ describe('a decision', () => {
     const looks = entirePage(join(root, String(n)), root, { request: async <T>() => held.then(() => ({ peers: [], commits: [], handles: {} }) as T) });
     looks.reviews();
     looks.review('ada', 'harbor', 7);
-    while (entire.asked().filter((a) => a === REVIEW).length < 2) await new Promise((next) => setImmediate(next));
+    await until(() => entire.asked().filter((a) => a === REVIEW).length >= 2);
     const done = decide(looks, press('approve'));
-    while (sent().length === 0) await new Promise((next) => setImmediate(next));
+    await until(() => sent().length > 0);
     go();
     expect(await done).toMatchObject({ ok: true });
     expect((await settled(looks, () => looks.review('ada', 'harbor', 7))).value!.title).toBe('After it');

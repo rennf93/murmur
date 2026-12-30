@@ -3,8 +3,11 @@
 import { COMMIT, OWNER_REPO, ULID, ask, failed, fieldsOf, listOf, numberOf, said, tell, timeOf } from './entire-api.js';
 import type { Answer, EntireOptions, Failed, Fields } from './entire-api.js';
 import { foldersOf } from './entire-choose.js';
-import { onlineMemories } from './entire-memories.js';
-import type { Memory } from './entire-memories.js';
+import { agentsOf } from './entire-agents.js';
+import type { Agents } from './entire-agents.js';
+import { getPaths } from './config.js';
+import { Brain, onlineMemories } from './entire-memories.js';
+import type { Chain, Memories, Memory, MemoryQuery } from './entire-memories.js';
 import type { CommitInfo, CommitsResult, StatusResult } from './protocol.js';
 import { findRepos, pooled } from './work.js';
 import type { Repo } from './work.js';
@@ -153,8 +156,23 @@ export interface EntirePageOptions extends EntireOptions {
   request<T>(msg: object): Promise<T>;
   // An answer came, or a try ended without one.
   changed(part: string): void;
+  // murmur's own folder; MURMUR_HOME or ~/.murmur without it.
+  home?: string;
+  // What one search of Brain in a checkout may take, and how long answers are gathered before they go in.
+  brainMs?: number;
+  batchMs?: number;
   // How many of the open reviews are looked at one by one.
   lookMax?: number;
+}
+
+// An opened memory: its chain, and where it comes from.
+export interface Opened extends Chain {
+  // The first line of its commit.
+  title: string | null;
+  // Of murmur, for the session that wrote it.
+  handle: string | null;
+  // The open review of its commit's branch, of those the list has.
+  review: Pick<ReviewRow, 'owner' | 'repo' | 'number' | 'pr' | 'title'> | null;
 }
 
 const keyOf = ({ owner, repo, number }: Pick<ReviewRow, 'owner' | 'repo' | 'number'>): string => (owner + '/' + repo + '/' + String(number)).toLowerCase();
@@ -258,17 +276,20 @@ export class EntirePage {
   // By owner/name in small letters.
   private readonly where = new Map<string, { id: string; region: string }>();
   private readonly stopper = new AbortController();
-  readonly set: EntireOptions;
+  readonly set: EntireOptions & { signal: AbortSignal };
+  readonly brain: Brain;
   // The reviews a decision is under way on.
   readonly deciding = new Set<string>();
 
   constructor(private readonly o: EntirePageOptions) {
-    const { request: _request, changed: _changed, ...set } = o;
+    const { request: _request, changed: _changed, home: _home, brainMs = 5000, batchMs = 300, ...set } = o;
     this.set = { ...set, signal: this.stopper.signal };
+    this.brain = new Brain({ set: this.set, limitMs: brainMs, batchMs, repos: (again) => this.repos(again), projects: () => this.projects() });
   }
 
   // Ends what is being asked.
   stop(): void {
+    this.brain.stop();
     this.stopper.abort();
   }
 
@@ -280,12 +301,14 @@ export class EntirePage {
     this.kept.set(name, kept);
     for (const [old, { asking }] of this.kept) if (this.kept.size > KEPT && !asking && old !== name) this.kept.delete(old);
     const now = Date.now();
+    // Every search has a name of its own, and one part.
+    const part = name.startsWith('memories ') ? 'memories' : name;
     if (!kept.asking && (again || now - kept.tried >= FRESH_MS)) {
       kept.asking = true;
       kept.tried = now;
       const put = (value: T): void => {
         Object.assign(kept, { value, at: Date.now() });
-        this.o.changed(name);
+        this.o.changed(part);
       };
       const run = (): void => void load(put).then(done, (error: unknown) => done(failed('unknown', (error as Error).message)));
       const done = (answer: Answer<T>): void => {
@@ -297,7 +320,7 @@ export class EntirePage {
         if (answer.ok) delete kept.trouble;
         else kept.trouble = troubleOf(answer);
         if (answer.ok) put(answer.value);
-        else this.o.changed(name);
+        else this.o.changed(part);
       };
       run();
     }
@@ -459,6 +482,43 @@ export class EntirePage {
 
   private change(owner: string, repo: string, number: number, region: string): Promise<Answer<unknown>> {
     return ask('/api/v1/trails/gh/' + owner + '/' + repo + '/' + String(number), { region }, this.set);
+  }
+
+  // Null value for an empty question, which asks nothing.
+  memories(query: MemoryQuery, again = false): Asked<Memories> {
+    const q = query.q.trim();
+    if (q === '') return { value: null, at: null, asking: false };
+    const { repo, all = false } = query;
+    const kind = /^[a-z]+(?:[_-][a-z]+)*$/.test(query.kind ?? '') ? query.kind : undefined;
+    const asked: MemoryQuery = { q, all, ...(repo === undefined || repo === '' ? {} : { repo }), ...(kind === undefined ? {} : { kind }) };
+    const name = 'memories ' + JSON.stringify([q, asked.repo, kind, all]);
+    return this.look<Memories>(name, (put) => this.brain.search(name, asked, again, put), this.brain.resume(name) || again);
+  }
+
+  memory(id: string, repo: string, again = false): Asked<Opened> {
+    return this.look<Opened>(['memory', repo, id].join('/'), async () => {
+      const got = await this.brain.chain(id, repo);
+      if (!got.ok) return got;
+      const { commit, session } = got.value.memory;
+      const [handles, found] = await Promise.all([
+        session === null ? {} as Record<string, string> : this.handles([session]),
+        commit === null ? null : this.murmur<CommitsResult>({ type: 'commits', action: 'list', hash: commit }),
+      ]);
+      const made = found?.commits.find((c) => c.sha === commit && c.repo.toLowerCase() === repo.toLowerCase());
+      const rows = (this.kept.get('reviews')?.value as Reviews | null | undefined)?.rows ?? [];
+      const row = made === undefined ? undefined : rows.find((r) => (r.owner + '/' + r.repo).toLowerCase() === repo.toLowerCase() && r.branch === made.branch);
+      return { ok: true, value: {
+        ...got.value, title: made?.title ?? null, handle: session === null ? null : handles[session] ?? null,
+        review: row === undefined ? null : { owner: row.owner, repo: row.repo, number: row.number, pr: row.pr, title: row.title },
+      } };
+    }, again);
+  }
+
+  agents(again = false): Asked<Agents> {
+    return this.look<Agents>('agents', async (put) => agentsOf({
+      set: this.set, home: this.o.home ?? getPaths(this.set.env?.MURMUR_HOME).home, checkouts: await this.repos(again),
+      outgoing: (repo) => this.outgoing(repo), handles: (ids) => this.handles(ids),
+    }, put), again);
   }
 
   // The id of a repository and the region it lives in: neither is in the answer about a change.
