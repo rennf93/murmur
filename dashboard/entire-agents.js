@@ -1,10 +1,15 @@
 /* What the Entire page says about the agents: the headline, the cells, the sentences. No DOM. */
 
 export const MARKS = {
-  checkpoints: 'Some commits have no checkpoint. Is Entire on in every session\'s folder?',
-  waiting: 'The checkpoints that wait go up with the next git push.',
-  memories: 'Commits, but no new memory in 7 days. Tell the agents to record what lasts.',
+  checkpoints: () => 'Some commits have no checkpoint. Is Entire on in every session\'s folder?',
+  waiting: (r) => 'The checkpoints that wait go up ' + (r.upload === 'manual'
+    ? 'when you run entire checkpoint push --all, not with a git push.' : 'with the next git push.'),
+  memories: () => 'Commits, but no new memory in 7 days. Tell the agents to record what lasts.',
 };
+export const marksSay = (r) => r.marks.map((m) => MARKS[m](r)).join(' ');
+
+/** With uploading off nothing waits: it stays on this computer on purpose. */
+export const waitingSays = (r) => (r.upload === 'off' ? 'kept here' : r.waiting === null ? 'not known' : String(r.waiting));
 
 const repositories = (n) => n + (n === 1 ? ' repository' : ' repositories');
 

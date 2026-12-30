@@ -843,15 +843,20 @@ const NONE_PICKED = `(() => {
   if (shown !== (innerWidth >= 1280)) throw new Error('No review selected is ' + (shown ? 'there' : 'missing') + ' at ' + innerWidth);
 })()`;
 // Before the first search: what to do stands above the fine print, and the field's hint is not cut.
-const FIRST_SEARCH = `(() => {
+const FIRST_SEARCH = (want) => `(() => {
   const said = [...document.querySelectorAll('.en-mems .en-note')].filter((n) => n.checkVisibility()).map((n) => n.textContent.split(' ')[0]).join();
-  if (said !== 'Search,Your') throw new Error('it says: ' + said);
+  if (said !== '${want}') throw new Error('it says: ' + said);
   const box = document.querySelector('.en-mems input[type=search]');
   const css = getComputedStyle(box);
   const pen = document.createElement('canvas').getContext('2d');
   pen.font = css.font;
   const [needs, has] = [pen.measureText(box.placeholder).width, box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)];
   if (needs > has) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
+})()`;
+// A project that keeps its checkpoints here has many of them, and nothing is wrong with it.
+const KEPT_HERE = `(() => {
+  const own = [...document.querySelectorAll('.en-agents tbody')].find((t) => t.textContent.includes('docs-site')).textContent;
+  if (!own.includes('kept here') || own.includes('Needs a look')) throw new Error('docs-site says: ' + own);
 })()`;
 const MANY = `(() => {
   const n = document.querySelectorAll('.en-row').length;
@@ -1053,13 +1058,14 @@ const MEMORY_STATES = [
   ['entire-mem-noegress', 'entire/memories?q=a&demo=noegress', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
   ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
     `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
-  ['entire-mem-first', 'entire/memories', '.en-mems .en-note', ['size:320', 'run:' + FIRST_SEARCH]],
+  ['entire-mem-first', 'entire/memories', '.en-mems .en-body .muted', ['size:320', 'run:' + FIRST_SEARCH('Search,Your')]],
+  ['entire-mem-first-here', 'entire/memories?demo=noegress', '.en-mems .en-body .muted', ['size:320', 'run:' + FIRST_SEARCH('Search,Asked')]],
   ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
   ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
   ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
   ['entire-mem-nobrain', 'entire/memories?q=a&demo=nobrain', '.en-mem', ['.en-found']],
   ['entire-mem-none', 'entire/memories?q=zzz', '.en-found', []],
-  ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
+  ['entire-agents', 'entire/agents', '.en-agents .tbl', ['.en-ses', 'run:' + KEPT_HERE, 'press:[data-k="in:demo-session-1"]', '.en-spelt']],
   ['entire-agents-none', 'entire/agents?demo=none', '.en-agents .en-h', []],
   ['entire-agents-held', 'entire/agents?demo=held', '.en-agents .sk-row', []],
   ['entire-agents-nosessions', 'entire/agents?demo=nosessions', '.en-agents .tbl', []],

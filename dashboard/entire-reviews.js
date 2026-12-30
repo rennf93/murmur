@@ -66,6 +66,15 @@ export function stopSays(review) {
   return gateName(stop.key) + (failed ? ': failed.' : ': still open.');
 }
 
+/** The checkpoints of its commits that are only on this computer. They never stand in the way of a merge. */
+export function waitsSay({ waiting, upload }) {
+  if (upload === 'off') return 'Its checkpoints stay on this computer: uploading is off for this project.';
+  if (waiting === null) return 'No checkout on this computer, so whether checkpoints wait for upload is not known.';
+  if (!waiting) return 'No checkpoint waits for upload.';
+  return waiting + (waiting === 1 ? ' checkpoint waits' : ' checkpoints wait') + (upload === 'manual'
+    ? ' for upload: run entire checkpoint push --all. A git push does not send them.' : ' for the next git push.');
+}
+
 /** Why the last try brought nothing new. `since`: how old what is shown is, or empty when nothing is. */
 export function troubleSays({ why, text }, since) {
   const kept = since ? ' What you see is from ' + since + '.' : '';

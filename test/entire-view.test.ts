@@ -296,7 +296,7 @@ describe('one review', () => {
     const { value } = await review();
     expect(value).toMatchObject({
       owner: 'ada', repo: 'harbor', repoId: ID(50), region: 'us', number: 7, pr: 107, title: 'Show the tides', branch: 'feat/tides', base: 'main', into: 'release', auto: false, status: 'open', head: SHA(1), draft: false,
-      stop: { why: 'gate', key: 'approvals' }, beneath: [{ number: 6, pr: 106, title: 'Read the tides' }], commits: 3, threads: [{ threadId: 4, label: 'Tides' }], waiting: 2,
+      stop: { why: 'gate', key: 'approvals' }, beneath: [{ number: 6, pr: 106, title: 'Read the tides' }], commits: 3, threads: [{ threadId: 4, label: 'Tides' }], waiting: 2, upload: 'automatic',
     });
     expect(value!.findings).toEqual({ list: [
       { id: ID(71), review: ID(70), text: 'This is off by one', severity: 'high', file: 'src/tide.ts', line: 12, status: 'open', reason: null, by: 'Reviewer' },
@@ -345,6 +345,16 @@ describe('one review', () => {
       expect((await review()).value).toMatchObject({ beneath: null, into: null, may: { merge: false, approve: true } });
     });
 
+  it.each<[string, object]>([['automatic', {}], ['manual', { checkpoint_push_policy: 'manual' }], ['off', { checkpoint_push_disabled: true }]])(
+    'can be merged while its checkpoints are only here, uploading %s', async (upload, more) => {
+      entire.answer({ ...whole, [STACK]: { out: { stack: null } }, [OUTGOING]: { out: { ...whole[OUTGOING].out, ...more } },
+        [REVIEW]: { out: detail(7, {}, { merge: { state: 'enabled', reason: null } }, { gates: [] }) } });
+      const status = broker;
+      broker = (msg) => (msg.action === 'list' ? { commits } : status(msg));
+      await reviews();
+      expect((await review()).value).toMatchObject({ waiting: 2, upload, stop: null, may: { merge: true } });
+    });
+
   it.each<[string, () => void]>([
     ['the checkout cannot say', () => entire.answer({ [OUTGOING]: { code: 1, err: 'needs the git-refs backend' } })],
     ['there is no checkout here', () => { broker = () => ({ peers: [], commits: [], handles: {} }); }],
@@ -353,7 +363,7 @@ describe('one review', () => {
     entire.answer({ [SESSIONS]: { out: { sessions: [{ sessionId: 's1', displayName: 'Tides' }] } }, 'auth status --json': { code: 1, err: 'no keychain' } });
     set();
     await reviews();
-    expect((await review()).value).toMatchObject({ waiting: null, made: { list: [{ handle: null, name: 'Tides' }] } });
+    expect((await review()).value).toMatchObject({ waiting: null, upload: null, made: { list: [{ handle: null, name: 'Tides' }] } });
   });
 });
 

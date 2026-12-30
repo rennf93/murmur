@@ -4,7 +4,7 @@ import { COMMIT, OWNER_REPO, ULID, ask, failed, fieldsOf, listOf, numberOf, said
 import type { Answer, EntireOptions, Failed, Fields } from './entire-api.js';
 import { foldersOf } from './entire-choose.js';
 import { agentsOf } from './entire-agents.js';
-import type { Agents } from './entire-agents.js';
+import type { Agents, Outgoing } from './entire-agents.js';
 import { getPaths } from './config.js';
 import { Brain, onlineMemories } from './entire-memories.js';
 import type { Chain, Memories, Memory, MemoryQuery, Where } from './entire-memories.js';
@@ -141,8 +141,9 @@ export interface Review {
   made: Part<Maker>;
   commits: number;
   threads: Array<{ threadId: number; label: string }>;
-  // Checkpoints of its commits that wait on this computer for the next push; null without a checkout here.
+  // Checkpoints of its commits that are only on this computer, and what sends them; null without a checkout here.
   waiting: number | null;
+  upload: Outgoing['upload'] | null;
 }
 
 export interface Project {
@@ -211,7 +212,7 @@ function gateOf(gate: Fields, me: string): Gate {
   return base;
 }
 
-export type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'into' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting'>;
+export type Core = Omit<Review, 'owner' | 'repo' | 'repoId' | 'region' | 'beneath' | 'into' | 'findings' | 'memories' | 'made' | 'commits' | 'threads' | 'waiting' | 'upload'>;
 
 // A change with where it lives.
 export interface Current {
@@ -487,6 +488,11 @@ export class EntirePage {
     return ask('/api/v1/trails/gh/' + owner + '/' + repo + '/' + String(number), { region }, this.set);
   }
 
+  // Whether Brain keeps every word on this computer. Known without asking anything.
+  get noEgress(): boolean {
+    return this.brain.noEgress;
+  }
+
   // Null value for an empty question, which asks nothing.
   memories(query: MemoryQuery, again = false): Asked<Memories> {
     const q = query.q.trim();
@@ -584,7 +590,7 @@ export class EntirePage {
       const full = owner + '/' + repo;
       const at = '/api/v1/repos/' + repoId;
       const query = (path: string): Promise<Answer<unknown>> => ask(path, { region }, this.set);
-      const [stack, findings, memories, sessions, commits, waiting] = await Promise.all([
+      const [stack, findings, memories, sessions, commits, outgoing] = await Promise.all([
         this.stack(repoId, region, number),
         query(at + '/changes/' + String(number) + '/reviews/comments?include_dismissed=true'),
         query('/api/v1/brain/repos/' + repoId + '/memories?trail=' + id),
@@ -603,7 +609,8 @@ export class EntirePage {
         made: await this.makers(sessions, commits),
         commits: commits.length,
         threads: [...threads].map(([threadId, label]) => ({ threadId, label })),
-        waiting: waiting === null ? null : commits.filter((c) => c.checkpoint !== null && waiting.has(c.checkpoint)).length,
+        waiting: outgoing === null ? null : commits.filter((c) => c.checkpoint !== null && outgoing.ids.has(c.checkpoint)).length,
+        upload: outgoing?.upload ?? null,
       } };
     }, again);
   }
@@ -628,13 +635,16 @@ export class EntirePage {
     return (await this.murmur<{ handles: Record<string, string> }>({ type: 'commits', action: 'sessions', ids }))?.handles ?? {};
   }
 
-  // The checkpoints the next push of a checkout sends; null when none of the repository is known here, or it cannot say.
-  private async outgoing(full: string): Promise<Set<string> | null> {
+  // Null when no checkout of the repository is known here, or it cannot say.
+  private async outgoing(full: string): Promise<Outgoing | null> {
     const checkout = (await this.repos()).find((r) => r.name.toLowerCase() === full.toLowerCase());
     if (checkout === undefined) return null;
     const got = await tell(['checkpoint', 'list', '--outgoing', '--json'], { ...this.set, cwd: checkout.dir });
-    const list = got.ok ? fieldsOf(got.value).checkpoints : undefined;
-    return Array.isArray(list) ? new Set(listOf(list).map((c) => said(c.checkpoint_id))) : null;
+    const { checkpoints, checkpoint_push_disabled: off, checkpoint_push_policy: policy, checkpoint_push_policy_error: unread } = fieldsOf(got.ok ? got.value : null);
+    if (!Array.isArray(checkpoints)) return null;
+    // While Entire cannot read the policy, a git push sends nothing either.
+    const manual = policy === 'manual' || said(unread) !== '';
+    return { ids: new Set(listOf(checkpoints).map((c) => said(c.checkpoint_id))), upload: off === true ? 'off' : manual ? 'manual' : 'automatic' };
   }
 }
 

@@ -1518,7 +1518,7 @@ function asked(q, value) {
 }
 // Merged ones leave the list, and an approved one no longer waits.
 const openRows = () => reviewRows().filter((r) => !decided[r.number]?.merged).map((r) => (decided[r.number]?.approved ? { ...r, approval: false } : r));
-const demoReviews = (q) => asked(q, { rows: openRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] });
+const demoReviews = (q) => ({ ...asked(q, { rows: openRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] }), noEgress: DEMO === 'noegress' });
 const gate = (key, state, says, more) => ({ key, state, blocking: true, says, ...more });
 // What the account may do with each, in Entire's word; every other review offers nothing.
 const MAY = { 83: ['approve', 'request'], 84: ['merge', 'request'], 61: ['merge'], 40: ['ready'], 52: ['approve'], 71: ['approve'], 90: ['approve'] };
@@ -1581,7 +1581,7 @@ function demoDetail(r) {
     made: none ? { list: [] } : { list: r.sessions.map((handle) => ({ handle, name: handle, commits: 11 })) },
     commits: none ? 0 : 11,
     threads: full ? [{ threadId: threadStarting('Which retry limit'), label: 'Job queue retries: three or five' }] : [],
-    waiting: full ? 11 : 0,
+    waiting: full ? 11 : 0, upload: 'automatic',
   };
 }
 function demoReview(q) {
@@ -1663,10 +1663,10 @@ function demoDecide(b) {
   }
   return { ok: true };
 }
-// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]
+// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]; the last keeps its checkpoints here.
 const demoRepos = () => [['harbor', 40, 31, 0, 12, null, 8, ['checkpoints']], ['shop-api', 58, 57, 24, 6, null, 50, ['waiting']],
-  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, null, 2, ago(3 * IN_DAY), 2 * IN_DAY, []]]
-  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting,
+  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, 43, 2, ago(3 * IN_DAY), 2 * IN_DAY, []]]
+  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting, upload: repo === 'docs-site' ? 'off' : 'automatic',
     memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks }));
 const demoSessions = () => Array.from({ length: 25 }, (_, i) => ({ id: 'demo-session-' + i,
   handle: ['web-builder', 'api-builder', 'reviewer'][i] ?? null,

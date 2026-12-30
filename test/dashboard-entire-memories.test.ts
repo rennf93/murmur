@@ -126,7 +126,9 @@ describe('a search for memories', () => {
   });
 
   it('says where the words go, and how far it looked', () => {
-    expect(lib.egressSays(undefined)).toBe('Your words go to Entire, for repositories that have memories online.');
+    expect([null, { noEgress: false }].map(lib.egressSays)).toEqual(['', 'Your words go to Entire, for repositories that have memories online.']);
+    const both = 'Search the memories of your repositories, on this computer and online.';
+    expect([null, { noEgress: false }, { noEgress: true }].map(lib.startSays)).toEqual([both, both, 'Search the memories of your repositories.']);
     expect(lib.egressSays({ noEgress: true })).toBe('Asked on this computer only: ENTIRE_BRAIN_NO_EGRESS is set.');
     expect(lib.lookedSays({ asked: { here: 48, online: 1 }, noEgress: false }, false)).toBe('48 repositories here and 1 online');
     expect(lib.lookedSays({ asked: { here: 1, online: 0 }, noEgress: true }, false)).toBe('1 repository here');

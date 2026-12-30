@@ -78,11 +78,22 @@ describe('how the agents use the three', () => {
     s.entire.answer({ ['below: ' + OUTGOING]: waiting(21) });
     const { value } = await agents();
     expect(value!.repos.map((r) => ({ ...r, repo: r.repo.toLowerCase() }))).toEqual([
-      { repo: 'ada/atline', commits: 10, recorded: 9, waiting: 20, memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: [] },
-      { repo: 'ada/below', commits: 9, recorded: 8, waiting: 21, memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: ['checkpoints', 'waiting'] },
+      { repo: 'ada/atline', commits: 10, recorded: 9, waiting: 20, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: [] },
+      { repo: 'ada/below', commits: 9, recorded: 8, waiting: 21, upload: 'automatic', memories: { added: 0, since: dayAgo(0) }, asked: Date.parse('2026-12-30T01:00:00Z'), marks: ['checkpoints', 'waiting'] },
     ]);
     expect(value).toMatchObject({ brain: true, sessions: [], failed: [] });
     expect(statSync(join(home, 'entire-memories.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it.each<[string, object, string, string[]]>([
+    ['with the next push', { checkpoint_push_disabled: false, checkpoint_push_policy: 'automatic' }, 'automatic', ['waiting']],
+    ['by hand', { checkpoint_push_disabled: false, checkpoint_push_policy: 'manual' }, 'manual', ['waiting']],
+    ['by hand while the policy cannot be read', { checkpoint_push_policy_error: 'permission denied' }, 'manual', ['waiting']],
+    ['never', { checkpoint_push_disabled: true, checkpoint_push_policy: 'manual' }, 'off', []],
+  ])('says how checkpoints go up, and marks many only where they do: %s', async (_, more, upload, marks) => {
+    set(['atline']);
+    s.entire.answer({ [OUTGOING]: { out: { ...(waiting(21) as { out: object }).out, ...more } } });
+    expect((await agents()).value!.repos).toMatchObject([{ waiting: 21, upload, marks }]);
   });
 
   it.each<[string, Record<string, number>, { added: number; since: string | null }, boolean]>([
@@ -153,7 +164,7 @@ describe('how the agents use the three', () => {
     ['Brain refuses', { [STATUS]: refused }, { repos: [{ memories: null, asked: null }], failed: [{ repo: 'ada/atline', text: 'broken' }] }],
     ['Brain answers rubbish', { [STATUS]: { out: 'x' } }, { repos: [{ memories: null }], failed: [{ repo: 'ada/atline', text: 'the answer is not JSON' }] }],
     ['Brain has no count', { [STATUS]: { out: {} } }, { repos: [{ memories: null }], failed: [{ repo: 'ada/atline', text: 'Brain does not say how many memories there are' }] }],
-    ['what waits cannot be said', { [OUTGOING]: refused }, { repos: [{ waiting: null }], failed: [] }],
+    ['what waits cannot be said', { [OUTGOING]: refused }, { repos: [{ waiting: null, upload: null }], failed: [] }],
     ['there is no Brain', { 'brain path': { code: 1, err: "the entire-brain plugin is not installed" } }, { brain: false, repos: [{ memories: null, asked: null, commits: 10, marks: [] }], failed: [] }],
   ])('stands without the part when %s', async (_, replies, expected) => {
     set(['atline']);

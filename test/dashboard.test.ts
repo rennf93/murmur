@@ -1721,7 +1721,7 @@ describe('the Entire page', () => {
     access.set({ sharing: true });
     const [ours, theirs] = [await stream(d), await stream(d, key, true)];
     try {
-      expect((await call(d, 'GET', '/api/entire/reviews')).body).toEqual({ value: null, at: null, asking: true });
+      expect((await call(d, 'GET', '/api/entire/reviews')).body).toEqual({ value: null, at: null, asking: true, noEgress: false });
       const told = 'event: entire\ndata: {"part":"reviews"}\n\n';
       await Promise.all([ours.until(told), theirs.until(told)]);
       expect((await call(d, 'GET', '/api/entire/reviews', { remote: true })).body).toMatchObject({ value: { rows: [{ owner: 'ada', repo: 'harbor', number: 7 }] } });

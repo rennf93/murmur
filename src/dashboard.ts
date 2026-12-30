@@ -1228,7 +1228,8 @@ export async function startDashboard(client: DashboardClient, opts: DashboardOpt
     const again = flag(q, 'again');
     const { FACT, OWNER_REPO } = await import('./entire-api.js');
     if (path === '/api/entire/reviews') {
-      return (await entirePage()).reviews(again);
+      const page = await entirePage();
+      return { ...page.reviews(again), noEgress: page.noEgress };
     }
     if (path === '/api/entire/agents') {
       return (await entirePage()).agents(again);

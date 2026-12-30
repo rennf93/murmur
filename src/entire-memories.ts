@@ -212,7 +212,7 @@ export class Brain {
     return this.running === null && this.ended.delete(name);
   }
 
-  private get noEgress(): boolean {
+  get noEgress(): boolean {
     return ((this.o.set.env ?? process.env).ENTIRE_BRAIN_NO_EGRESS ?? '') !== '';
   }
 

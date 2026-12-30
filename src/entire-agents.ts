@@ -21,8 +21,9 @@ export interface AgentRepo {
   // The owner's own of the last 7 days, without merges, and how many of them name a checkpoint.
   commits: number;
   recorded: number;
-  // Checkpoints that wait for the next push; null when it cannot be said.
+  // Checkpoints that are not uploaded yet, and what sends them; null when it cannot be said.
   waiting: number | null;
+  upload: Outgoing['upload'] | null;
   // New in the last 7 days. since (YYYY-MM-DD) is the day counted from where that is not the last 7 days: a younger first count,
   // or an older one with something new since. Null when Brain did not say.
   memories: { added: number; since: string | null } | null;
@@ -54,12 +55,18 @@ export interface Agents {
   failed: Array<{ repo: string; text: string }>;
 }
 
+// The checkpoints that are only here, and what sends them: the next git push, `entire checkpoint push`, or nothing.
+export interface Outgoing {
+  ids: Set<string>;
+  upload: 'automatic' | 'manual' | 'off';
+}
+
 export interface AgentsSource {
   set: EntireOptions;
   home: string;
   checkouts: Repo[];
-  // What the next push of a repository sends; null when it cannot be said.
-  outgoing(repo: string): Promise<Set<string> | null>;
+  // Null when it cannot be said.
+  outgoing(repo: string): Promise<Outgoing | null>;
   handles(ids: string[]): Promise<Record<string, string>>;
 }
 
@@ -137,7 +144,8 @@ async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail:
       return;
     }
     if (own.commits === 0) return;
-    rows.push({ repo: name, ...own, waiting: (await outgoing(name))?.size ?? null, memories: null, asked: served.get(key) ?? null, marks: [] });
+    const sent = await outgoing(name);
+    rows.push({ repo: name, ...own, waiting: sent?.ids.size ?? null, upload: sent?.upload ?? null, memories: null, asked: served.get(key) ?? null, marks: [] });
   });
   let kept: Counts = {};
   try {
@@ -150,7 +158,7 @@ async function localRows({ set, home, checkouts, outgoing }: AgentsSource, fail:
     const days = kept[key];
     if (days !== undefined && counts.has(key)) row.memories = added(days, counts.get(key)!);
     if (row.recorded < row.commits * RECORDED) row.marks.push('checkpoints');
-    if ((row.waiting ?? 0) > WAITING_MAX) row.marks.push('waiting');
+    if (row.upload !== 'off' && (row.waiting ?? 0) > WAITING_MAX) row.marks.push('waiting');
     if (row.memories !== null && row.memories.since === null && row.memories.added === 0) row.marks.push('memories');
   }
   return { brain, repos: rows.sort((a, b) => b.commits - a.commits || a.repo.localeCompare(b.repo)) };

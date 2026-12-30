@@ -83,6 +83,18 @@ describe('what stops a review', () => {
   });
 });
 
+describe('the checkpoints of a review', () => {
+  it.each([
+    [{ waiting: null, upload: null }, 'No checkout on this computer, so whether checkpoints wait for upload is not known.'],
+    [{ waiting: 0, upload: 'automatic' }, 'No checkpoint waits for upload.'],
+    [{ waiting: 1, upload: 'automatic' }, '1 checkpoint waits for the next git push.'],
+    [{ waiting: 2, upload: 'manual' }, '2 checkpoints wait for upload: run entire checkpoint push --all. A git push does not send them.'],
+    [{ waiting: 443, upload: 'off' }, 'Its checkpoints stay on this computer: uploading is off for this project.'],
+  ])('are said for %j', (v, said) => {
+    expect(lib.waitsSay(v)).toBe(said);
+  });
+});
+
 describe('a try that brought nothing', () => {
   it.each<[string, string, string, object]>([
     ['signed-out', '', 'Sign in to Entire: run this on the computer that runs murmur.', { command: 'entire login' }],

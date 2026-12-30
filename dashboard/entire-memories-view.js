@@ -5,7 +5,7 @@ import { el, h, icon, skRow } from './dom.js';
 import { banner, askedSays, headOf, outLink, tabLinks } from './entire-head.js';
 import { keptReviews } from './entire-line.js';
 import { buttonsOf, decision, doneSays, egressSays, failedSays, keyOfMemory, labelOf, lookedSays, newText, older, placeSays, queryOf, settled, shortRepo,
-  unsureSays, windowOf } from './entire-memories.js';
+  startSays, unsureSays, windowOf } from './entire-memories.js';
 import { ENTIRE, troubleSays } from './entire-reviews.js';
 import { nameOf, timeEl } from './format.js';
 import { asked as inAddress, askFor, entire, review, session, withAsked } from './links.js';
@@ -244,10 +244,10 @@ function filters({ query, rows, narrow, submit }) {
 }
 
 /** Under the field: what was found, or why nothing is there. */
-function results(query, got, failed, search) {
+function results(query, got, failed, search, told) {
   if (!query.q) {
-    return [h('p', { class: 'en-note', text: 'Search the memories of your repositories, on this computer and online.' }),
-      h('p', { class: 'en-note muted', text: egressSays() })];
+    const where = egressSays(told);
+    return [h('p', { class: 'en-note', text: startSays(told) }), where ? h('p', { class: 'en-note muted', text: where }) : null];
   }
   if (failed && !got) return failure(failed, () => search());
   const value = got?.value;
@@ -269,7 +269,7 @@ function results(query, got, failed, search) {
 const addressOf = (query) => String(new URLSearchParams(Object.entries(query).filter(([, v]) => v)));
 
 /* The search is in the address, so Back and a reload bring it back; another search drops what was found for the one before. */
-export function memoriesTab(host, tabs) {
+export function memoriesTab(host, tabs, reviews) {
   let query = queryOf(inAddress());
   let got = null;
   let failed = null;
@@ -313,9 +313,9 @@ export function memoriesTab(host, tabs) {
     head.asked.textContent = query.q ? askedSays(got, failed) : '';
     repos.textContent = query.repo ? shortRepo(query.repo) : 'All repositories';
     kinds.textContent = query.kind || 'Any kind';
-    egress.hidden = !query.q;
-    egress.textContent = egressSays(got?.value);
-    draw(body, JSON.stringify([address(), got, failed?.message]), () => results(query, got, failed, search));
+    const told = reviews() ?? got?.value;
+    egress.textContent = query.q ? egressSays(told) : '';
+    draw(body, JSON.stringify([address(), got, failed?.message, !query.q && told?.noEgress]), () => results(query, got, failed, search, told));
   }
   onRedraw('entire', (part) => { if (part === 'memories') search(); });
   paint();

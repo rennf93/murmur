@@ -1,7 +1,7 @@
 /* The Agents tab: whether the agents record and remember, per repository of the last week, and the sessions of the last month. */
 import { api } from './api.js';
 import { h, icon, skRow } from './dom.js';
-import { MARKS, askedSays as askedCell, headline, inSays, memoriesSays, ordered, percent } from './entire-agents.js';
+import { askedSays as askedCell, headline, inSays, marksSay, memoriesSays, ordered, percent, waitingSays } from './entire-agents.js';
 import { askedSays, banner, headOf, tabLinks } from './entire-head.js';
 import { shortRepo } from './entire-memories.js';
 import { nameOf, timeEl } from './format.js';
@@ -21,11 +21,11 @@ function repoRows(r) {
         r.marks.length ? h('span', { class: 'badge waiting', text: 'Needs a look', tip: 'The sentence below says why' }) : null),
       cell(1, null, String(r.commits)),
       cell(2, 'checkpoints', h('span', { tip: r.recorded + ' of ' + r.commits, text: percent(r) })),
-      cell(3, 'waiting', r.waiting === null ? 'not known' : String(r.waiting)),
+      cell(3, 'waiting', h('span', { tip: r.upload === 'off' ? 'Uploading checkpoints is off for this project' : null, text: waitingSays(r) })),
       cell(4, 'memories', memoriesSays(r.memories)),
       cell(5, null, askedCell(r) ?? timeEl(r.asked))),
     r.marks.length ? h('tr', { class: 'en-note-row' }, h('td', { colspan: String(COLUMNS.length) },
-      h('span', { text: r.marks.map((m) => MARKS[m]).join(' ') }))) : null);
+      h('span', { text: marksSay(r) }))) : null);
 }
 
 /** `ui`: how many are shown, which are spelled out, and what paints again. */

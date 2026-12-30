@@ -11,7 +11,7 @@ import { decideSig, decisions, findingActs, leave, wire } from '../entire-decide
 import { closeLayer } from '../windows.js';
 import { start } from '../frame.js';
 import { ENTIRE, entireUrl, gateName, gatesOf, keyOf,
-  nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, waitingUpdates } from '../entire-reviews.js';
+  nameOfReview, askOf, needing, needsHead, pullUrl, sections, stopSays, waitingUpdates, waitsSay } from '../entire-reviews.js';
 import { askedSays, banner, headOf, tabLinks } from '../entire-head.js';
 import { keepReviews } from '../entire-line.js';
 import { memoriesTab, reloadShown, reviewMemory } from '../entire-memories-view.js';
@@ -207,11 +207,7 @@ const maker = (m) => h('li', { class: 'en-maker' }, m.handle ? who(m.handle, 'by
   h('span', { class: 'muted num', tip: 'Its share of this review', text: plural(m.commits, 'commit', 'commits') }));
 const talk = (t) => h('li', null, link(thread(t.threadId), t.label, 'A thread that names one of its commits', { 'data-k': 't:' + t.threadId }));
 
-function waits(n) {
-  if (n) return h('p', { class: 'note-l', text: plural(n, 'checkpoint waits', 'checkpoints wait') + ' for upload. They go up with the next git push.' });
-  const text = n === null ? 'No checkout on this computer, so whether checkpoints wait for upload is not known.' : 'No checkpoint waits for upload.';
-  return h('p', { class: 'muted en-note', text });
-}
+const waits = (v) => h('p', { class: v.waiting && v.upload !== 'off' ? 'note-l' : 'muted en-note', text: waitsSay(v) });
 
 function headLine(v) {
   const pull = pullUrl(v);
@@ -235,7 +231,7 @@ function detail(v) {
       decisions(v)),
     gates(v),
     piece('Findings', v.findings, finding(v)), piece('Memories', v.memories, memory),
-    h('div', { class: 'en-by' }, piece('Made by', v.made, maker), waits(v.waiting)),
+    h('div', { class: 'en-by' }, piece('Made by', v.made, maker), waits(v)),
     piece('Threads', { list: v.threads }, talk)];
 }
 
@@ -306,8 +302,8 @@ start({
   open(host) {
     const tab = TABS.find((t) => t.id === where().args[0])?.tab;
     if (tab) {
-      // The reviews are loaded on every tab: the count on their tab is theirs.
-      other ??= tab(host, TABS);
+      // The reviews are loaded on every tab: the count on their tab is theirs, and they say whether Brain asks online.
+      other ??= tab(host, TABS, () => list);
       return Promise.all([load(null), other.load()]);
     }
     if (!parts) build(host);

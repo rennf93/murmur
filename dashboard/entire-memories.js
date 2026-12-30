@@ -16,9 +16,12 @@ export const labelOf = (m) => {
 /** The search the address holds. */
 export const queryOf = ({ q, repo, kind, all }) => ({ q: (q ?? '').trim().slice(0, 300), repo: repo ?? '', kind: kind ?? '', all: all === '1' ? '1' : '' });
 
-export const egressSays = (value) => (value?.noEgress
+/** Where the words go. Nothing until murmur has said whether they do. */
+export const egressSays = (told) => (!told ? '' : told.noEgress
   ? 'Asked on this computer only: ENTIRE_BRAIN_NO_EGRESS is set.'
   : 'Your words go to Entire, for repositories that have memories online.');
+/** Before the first search. */
+export const startSays = (told) => 'Search the memories of your repositories' + (told?.noEgress ? '.' : ', on this computer and online.');
 
 const repositories = (n) => n + (n === 1 ? ' repository' : ' repositories');
 /** Right of the count: how far it was looked, or that more is coming. */
