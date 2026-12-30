@@ -46,7 +46,8 @@ export async function withChrome(prefix, use, patience = 120) {
   const base = `http://127.0.0.1:${String(server.address().port)}/`;
 
   // NativeNotifications off: a headless Chrome's notifications go to the Mac's own Notification Center.
-  const browser = spawn(chrome, ['--headless=new', '--disable-features=NativeNotifications', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // Timers of a hidden tab get 1% of the processor: on a busy computer its inbox came a minute late, and with it the notification.
+  const browser = spawn(chrome, ['--headless=new', '--disable-features=NativeNotifications', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--disable-background-timer-throttling', '--lang=en-US', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const exited = new Promise((done) => browser.once('exit', done));
   const stop = () => browser.kill();
   process.once('SIGINT', () => { stop(); process.exit(130); });
