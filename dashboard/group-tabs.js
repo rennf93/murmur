@@ -1,8 +1,8 @@
 /* The tabs of one group but Settings, and the window that chooses its conversation. */
 import { empty, h, icon, skRow } from './dom.js';
 import { state } from './state.js';
-import { DATE_FULL, DATE_SHORT, STATE_SAYS, clientName, folderOf, machineOf, nameOf, nameTip, peerOf, peerSince, plural, subjectParts,
-  timeEl } from './format.js';
+import { DATE_FULL, DATE_SHORT, STATE_SAYS, folderOf, machineOf, nameOf, nameTip, peerOf, peerSince, plural, subjectParts,
+  timeEl, underName } from './format.js';
 import { api } from './api.js';
 import { openMessage } from './jump.js';
 import { TABLE, downloadBtn } from './download.js';
@@ -266,7 +266,7 @@ function joiners(found, name, add) {
 const memberWho = (p) => h('div', { class: 'who' }, avatar(p.handle, '', p.presence), h('div', null,
   h('a', { class: 'who-name', 'data-k': 'p:' + p.handle, href: session(p.handle), tip: nameTip(p.handle) },
     h('span', { class: 'clip', text: nameOf(p.handle) })),
-  h('small', null, h('span', { class: 'clip', text: p.display ? p.handle : clientName(p.client) || 'Unknown client' }),
+  h('small', null, h('span', { class: 'clip', text: underName(p) }),
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null)));
 const memberMachine = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
 const memberRow = (p, remove) => rowLink(h('tr', null, h('td', null, memberWho(p)), h('td', { 'data-l': 'State' }, stateOf(p)),

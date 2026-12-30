@@ -1939,7 +1939,9 @@ button.sr-old { cursor: pointer; }
 .cmp { display: inline-flex; flex-direction: column; gap: 0; }
 .th-sort { display: inline-flex; align-items: center; gap: 0.125rem; min-height: 1.5rem; color: inherit; font: inherit; }
 @media (min-width: 1024px) { .sort-chip:not(.on-cards) { display: none; } }
-.cmp-mid, .fold-mid { display: none; }
+.cmp-mid, .who small.fold-mid { display: none; }
+/* As high as a name with a line under it, so that the facts of cards side by side stand level. */
+.ses .card-h { min-height: 2.25rem; }
 /* Between a phone and a laptop the folder has no column: it stands under the name, which keeps a width it can be read in. */
 @media (min-width: 768px) and (max-width: 1279.98px) {
   .ses .tbl .xl, .ses .tbl .who small:not(.fold-mid) { display: none; }

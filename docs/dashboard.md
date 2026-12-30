@@ -392,9 +392,9 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 
 **Sessions** lists every agent on the bus, with its state, machine, folder, groups, unanswered messages, how often its context was compacted and how many tokens its context holds; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones, or those of one **Machine** or **Group**. When the filters leave nothing, **Show all** clears them.
 
-**Compacted** at the head of its column (a button beside the filters on a narrower screen) puts the most compacted first; press it again for the usual order. The numbers come from each session's own CLI, as of its last report. Where none is known the place stays empty. Claude Code, Codex and Hummin report compactions. The table export carries both numbers.
+**Compacted** at the head of its column (a button beside the filters on a narrower screen) puts the most compacted first; press it again for the usual order. The numbers come from each session's own CLI, as of its last report. Where none is known the table leaves the place empty and a card says **Unknown**: a session that was open while murmur was updated may report them only after a restart. Claude Code, Codex and Hummin report compactions. The table export carries both numbers.
 
-**Table** and **Cards** change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice.
+**Table** and **Cards** change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice. The table says the client under the name, a card in a line of its own. The handle stands there too where it differs from the name.
 
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
