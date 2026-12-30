@@ -4,7 +4,7 @@ import { type Fake, fakeBrowser, page } from './fixtures/dom.js';
 // What is pinned, and the one button that changes it.
 interface Pins {
   canPin: () => boolean; threadPinned: (t: object) => boolean; messagePinned: (id: number) => boolean; listed: (id: number) => object;
-  pinThread: (t: object) => Promise<void>; pinMessage: (id: number) => Promise<void>; pinButton: (m: { id: number }) => Fake;
+  pinThread: (t: object) => Promise<void>; pinMessage: (id: number) => Promise<void>; pinButton: (m: { id: number }, whileOn?: boolean) => Fake;
 }
 interface State { pins: object[] | null; index: Map<number, object> }
 const THREAD = { at: 2, threadId: 9, thread: { threadId: 9 }, parts: [5, 8, 9] };
@@ -73,6 +73,20 @@ describe('a press on a pin', () => {
     await vi.waitFor(() => expect(button.attrs['aria-pressed']).toBe('false'), { interval: 1 });
     expect(p.sent).toEqual([{ messageId: 70, on: true }, { messageId: 70, on: false }]);
     expect(p.said()).toEqual(['Pinned on top of the thread list', 'No longer pinned']);
+  });
+
+  it('shows the button of a folded message while it is pinned, and leaves the focus on the fold', async () => {
+    const p = await pins([MESSAGE]);
+    const fold = document.createElement('details') as unknown as Fake;
+    const summary = document.createElement('summary') as unknown as Fake;
+    const button = p.pinButton({ id: 70 }, true);
+    fold.append(summary, button);
+    p.body.append(fold);
+    expect(button.hidden).toBe(false);
+    button.focus();
+    button.click();
+    await vi.waitFor(() => expect(button.hidden).toBe(true), { interval: 1 });
+    expect(page.activeElement).toBe(summary);
   });
 
   it('changes a thread the same way, and says what went wrong', async () => {

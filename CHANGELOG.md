@@ -27,6 +27,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **Needs attention** said a message was answered in another window when it was only marked done. It says that it no longer waits for you.
 - A new session without a title could show the name of an earlier one.
 - A session open in two windows showed as ended when you closed the other one.
 - A session that had ended could show the wrong machine while another of its name was still connected.

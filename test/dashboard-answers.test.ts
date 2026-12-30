@@ -472,6 +472,15 @@ describe('the answers in Chat', () => {
     expect([before, p.synced()]).toEqual([0, 1]);
   });
 
+  it('writes the new words of a folded message into the fold', async () => {
+    const did: Message = { ...message('Dropped.', 'acknowledged'), id: 4, inReplyTo: 2 };
+    const p = await chat({ ...message('And the other one?'), joins: 4 }, did);
+    await p.change({ ...did, body: 'Kept.\nAll of it.', deliveries: [] });
+    const fold = p.view.querySelector('#m-4')!;
+    expect(fold.querySelector('summary')!.textContent).toBe('Sent just before: Kept.');
+    expect(fold.querySelector('.before-body')!.textContent).toContain('All of it.');
+  });
+
   it('keeps the card of a conversation\'s first message, which a question under it took in', async () => {
     const p = await chat({ ...message('Go on?'), joins: 4 }, { ...message('Start.'), id: 4 });
     expect(p.view.querySelectorAll('article').length).toBe(2);

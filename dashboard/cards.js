@@ -17,6 +17,8 @@ import { topBlocks } from './channel.js';
 import { answerButtons, drawButtons, takeBack } from './answer-press.js';
 import { pinButton } from './pins.js';
 import { fileRow } from './attached.js';
+import { beforeLine, folded, paintFold } from './fold.js';
+export { folded };
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -208,21 +210,13 @@ export function fit(host) {
     });
   });
 }
-/** A list with what its questions took in: `shown` have a card of their own, `before` is what stands in one, by its question's id. */
-export function folded(list) {
-  const known = new Map(list.map((m) => [m.id, m]));
-  // The first message of a conversation keeps its card: it is the head of it.
-  const before = new Map(list.flatMap((m) => (known.get(m.joins)?.inReplyTo ? [[m.id, known.get(m.joins)]] : [])));
-  const inside = new Set([...before.values()].map((m) => m.id));
-  return { shown: list.filter((m) => !inside.has(m.id)), before };
-}
 /** What the session sent just before a question. It has the id its own card would have, so every link lands on it. */
 const beforeFold = (m, inTalk) => h('details', { class: 'msg-before', id: (inTalk ? 'c-' : 'm-') + m.id, 'data-id': m.id,
   ontoggle: (e) => fit(e.currentTarget) },
-  h('summary', { tip: 'Show or hide what was sent just before this question', text: 'Sent just before: ' + String(m.body || m.firstLine).split('\n')[0] }),
+  h('summary', { tip: 'Show or hide what was sent just before this question', text: beforeLine(m) }),
   // Not the class of a card's own text: a question asked again is written into that one.
   h('div', null, h('div', { class: 'msg-l1' }, timeEl(m.createdAt, 'msg-time'), badges(m)),
-    h('div', { class: 'before-body' }, renderBody(String(m.body ?? ''))), m.files ? fileRow(m.files) : null, refs(m), idChip(m)));
+    h('div', { class: 'before-body' }, renderBody(String(m.body ?? ''))), m.files ? fileRow(m.files) : null, refs(m), pinButton(m, true), idChip(m)));
 /** One message. In the column (a row of roots) or in the conversation: `to` is the reply it answers, said when not right above. */
 export function card(m, { inTalk = false, to = null, before = null } = {}) {
   const you = m.sender === state.owner;
@@ -299,7 +293,11 @@ function paintBody(m, body) {
   for (const at of ['#m-', '#c-']) $(at + m.id + ' .msg-body', el.view)?.replaceChildren(renderBody(String(body)));
   // A page that was away hears of the new words here and nowhere else.
   redraw('edited', m.id);
-  for (const c of nodesOf(m.id)) drawButtons($('.msg-acts', c), actButtons(m));
+  for (const c of nodesOf(m.id)) {
+    const acts = $('.msg-acts', c);
+    if (acts) { drawButtons(acts, actButtons(m)); continue; }
+    paintFold(c, m);
+  }
 }
 /** A question asked again changes its message. */
 export async function showEdit(m) {

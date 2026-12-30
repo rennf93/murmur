@@ -1536,7 +1536,7 @@ describe('a database from before questions stayed in their thread', () => {
     for (const left of [1, 0]) {
       store = Store.open(dbPath);
       const [session] = store.sessionsForHandle('ann');
-      expect(store.openQuestions(session!.id)).toHaveLength(left);
+      expect(store.openQuestions(session!.id).map((q) => q.loose)).toEqual(Array<boolean>(left).fill(true));
       store.dropOpenQuestion(session!.id, threadId);
       store.close();
     }

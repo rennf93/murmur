@@ -164,5 +164,5 @@ export function focusAnswer(an) {
 }
 export const answeredElsewhere = (an) => {
   an.gone.hidden = false;
-  an.gone.textContent = an.unsure ? 'Your answer may have arrived.' : 'This was answered in another window.';
+  an.gone.textContent = an.unsure ? 'Your answer may have arrived.' : 'This no longer waits for you.';
 };

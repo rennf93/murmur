@@ -119,6 +119,7 @@ export { HANDLE_RE };
 const { partHandoff } = (await import(new URL('../dashboard/handoff-text.js', import.meta.url).href)) as {
   partHandoff: (result: HandoffResult, zone: string, room: number) => string;
 };
+const { offered } = (await import(new URL('../dashboard/answers.js', import.meta.url).href)) as { offered: (text: string) => string[] | null };
 const VERDICTS: readonly string[] = ['agree', 'disagree', 'info', 'choice'];
 const UNREAD_STATES: string[] = ['queued', 'sent', 'delivered'];
 // Longest thread name, in characters.
@@ -1677,14 +1678,15 @@ export class MurmurCore {
   }
 
   // The last message the session sent in the turn that runs, where it went to the owner alone, is still unread,
-  // asks nothing and has nothing after it.
+  // asks nothing, offers no answer buttons and has nothing after it. None while two sessions share the handle: the
+  // other one may have sent it.
   private lastSaid(row: SessionRow, owner: string): MessageRow | null {
-    const last = row.turnFrom === null ? null : this.store.lastSentSince(row.handle, row.turnFrom);
-    if (last === null || last.kind === 'question' || last.kind === 'blocker' || last.kind === 'action') {
+    const last = row.turnFrom === null || this.sharesHandle(row) ? null : this.store.lastSentSince(row.handle, row.turnFrom);
+    if (last === null || last.kind === 'question' || last.kind === 'blocker' || last.kind === 'action' || offered(last.body)?.length) {
       return null;
     }
-    const to = this.store.getDeliveries(last.id);
-    return to.length === 1 && to[0]!.recipient === owner && this.waitsOn(last.id, owner) && this.store.latestSeqOf(last) === last.seq ? last : null;
+    // One delivery, and the owner's waits: it went to them alone.
+    return this.store.getDeliveries(last.id).length === 1 && this.waitsOn(last.id, owner) && this.store.latestSeqOf(last) === last.seq ? last : null;
   }
 
   // The same question in any thread of this session, still waiting: its copy takes the new words, and no second one is made.

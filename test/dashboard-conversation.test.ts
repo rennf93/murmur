@@ -59,7 +59,7 @@ async function at(path: string, state: object | null = null, search = '') {
   const tv = new Node({ class: 'tv' });
   view.append(tv);
   for (const id of [10, 20]) tv.append(new Node({ id: 'm-' + id }));
-  const calls = { scrolled: [] as number[], chatTo: [] as unknown[], reread: 0, toasts: [] as string[] };
+  const calls = { scrolled: [] as number[], chatTo: [] as unknown[], reread: 0, toasts: [] as string[], aimed: [] as number[] };
   vi.doMock('../dashboard/dom.js', () => ({ el: { view }, $: (sel: string, root: Node) => root.find(sel), elsewhere: () => false, icon: () => null,
     h: (_tag: string, attrs: Record<string, unknown>, ...kids: unknown[]) => { const n = new Node(attrs ?? {}); n.append(...kids.flat()); return n; },
     nearBottom: () => true, reduced: true, skCard: () => null }));
@@ -91,7 +91,7 @@ async function at(path: string, state: object | null = null, search = '') {
     else n.append(new Node({ class: 'button' }));
     return n;
   }, fit: () => undefined, folded, linkTalk: (t: typeof talkOf) => { talkOf = t; }, sinceLine: () => undefined, takeFresh: () => undefined }));
-  vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: () => undefined, reply: () => undefined } }) }));
+  vi.doMock('../dashboard/dock.js', () => ({ buildDock: () => ({ node: new Node({ class: 'dock' }), handle: { aim: (m: Msg) => calls.aimed.push(m.id), reply: () => undefined } }) }));
   vi.doMock('../dashboard/jump.js', () => ({ chatTo: (to: string, o: { replace?: boolean; conv?: boolean }) => { calls.chatTo.push([to, o]); go(o.replace ? history.state ?? {} : o.conv ? { conv: true } : {}, to); if (to.startsWith('/chat/t1')) queueMicrotask(() => void asChat()); },
     scrollToMsg: (id: number) => calls.scrolled.push(id) }));
   vi.doMock('../dashboard/nav.js', () => ({ paintFolds: () => undefined }));
@@ -237,7 +237,10 @@ describe('a question that gives back what it took in', () => {
     const fold = col.find('#c-22')!.find('#c-21')!;
     page.focus.activeElement = held ? fold : null;
     CONVERSATIONS[1]!.push(M(22, 1, 20));
+    page.calls.aimed.length = 0;
     await page.sync();
+    // The box is told whom it answers now; it decides itself whether to follow.
+    expect(page.calls.aimed).toHaveLength(1);
     CONVERSATIONS[1]!.pop();
     const card = col.kids.find((n) => n.attrs.id === 'c-21')!;
     expect([col.find('#c-22')!.find('#c-21'), card.find('.button')!.focused]).toEqual([null, held ? 1 : 0]);

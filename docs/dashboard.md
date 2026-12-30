@@ -19,7 +19,7 @@ If the browser shows **Sign in to murmur** instead, run `murmur dashboard --code
 
 **Needs attention** lists up to six rows: what waits on you, oldest first, then problems (the broker is down or of another version, an inbox nearly full), then questions one session has not answered another for over 30 minutes. The links under the rows lead to the ones that do not fit.
 
-To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message answered in another window says so instead of being sent twice.
+To answer without leaving, press **Answer** on a row, pick a verdict if it has one, write, and press **Send and mark done**. **Open thread** shows the whole conversation, and Esc closes the box. A message that no longer waits for you, because it was answered or marked done elsewhere, says so instead of being sent twice.
 
 **Since you left** counts the decisions, blockers, pivots and other messages since your last visit and lists the newest of the first three. **All decisions** searches them.
 
@@ -147,7 +147,7 @@ A thread without a group can show a theme where the group would stand, such as *
 
 ## Read and answer what waits on you
 
-A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in that session's direct channel. A question asked again in the same turn changes in place, without a reload. When the session wrote you just before it asked, both are one item: the question holds the message under **Sent just before**, a line you open to read it. A link to the message opens that line. In **Needs attention** the open question has a **Sent just before** link. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
+A session that ends its turn with a question for you is listed here too, as a question from that session. When a murmur message started the turn, it is in that message's thread; otherwise in that session's direct channel. A question asked again in the same turn changes in place, without a reload. When the session wrote you just before it asked, both are one item: the question holds the message under **Sent just before**, a line you open to read it. A link to the message opens that line. While that message is pinned, the open line has its pin button. In **Needs attention** the open question has a **Sent just before** link. Answer it here and the reply reaches the session, marked as written by you. For a permission, such as deleting files, a session can still want your yes in its own window, because Claude Code never takes a message from outside as your consent. See [Questions a session asks you](concepts.md#questions-a-session-asks-you).
 
 1. Open **Chat** and keep **Waiting** chosen. The number beside it counts the messages.
 2. Pick a thread.

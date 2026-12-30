@@ -73,6 +73,14 @@ describe('dashboard overview answer box', () => {
     expect([posts(p), p.rows()]).toEqual([1, []]);
   });
 
+  it('says that a message no longer waits, where it was dealt with while the box held words', async () => {
+    const p = await attention([5]);
+    (await open(p)).type('Three.');
+    p.inbox([]);
+    p.paint();
+    expect(p.host.textContent).toContain('This no longer waits for you.');
+  });
+
   it('says a lost answer may have arrived, and looks before sending it again', async () => {
     const p = await attention([5]);
     p.reply.answer = async () => { p.inbox([]); throw new TypeError('dropped'); };

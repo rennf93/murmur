@@ -28,11 +28,18 @@ export function paintPin(button, what, on) {
 }
 const paint = (button) => {
   const id = Number(button.dataset.pins);
-  button.hidden = !canPin();
-  paintPin(button, 'message m' + id, messagePinned(id));
+  const on = messagePinned(id);
+  const whileOn = !!button.dataset.only;
+  const hide = !canPin() || (whileOn && !on);
+  // Before it goes, so that the focus does not fall to the page.
+  if (hide && whileOn && document.activeElement === button) button.closest('details').querySelector('summary').focus();
+  button.hidden = hide;
+  paintPin(button, 'message m' + id, on);
 };
-export function pinButton(m) {
-  const button = h('button', { type: 'button', class: 'icon-btn sm pin-b', 'data-pins': m.id, onclick: () => pinMessage(m.id) }, icon('pin', 's'));
+/** `whileOn`: only there while its message is pinned, to take the pin off where no other button does. */
+export function pinButton(m, whileOn) {
+  const button = h('button', { type: 'button', class: 'icon-btn sm pin-b', 'data-pins': m.id, 'data-only': whileOn ? '1' : null,
+    onclick: () => pinMessage(m.id) }, icon('pin', 's'));
   paint(button);
   return button;
 }

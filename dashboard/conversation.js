@@ -220,12 +220,14 @@ async function sync() {
   const { root } = t.conv;
   const data = await api('/api/thread?threadId=' + t.id + '&root=' + root);
   if (state.thread !== t || t.conv?.root !== root) return;
+  let gave = false;
   for (const fresh of data.messages) {
     const known = t.conv.messages.find((x) => x.id === fresh.id);
-    if (known?.joins && !fresh.joins) release(known);
+    if (known?.joins && !fresh.joins) { release(known); gave = true; }
     if (known) takeFresh(known, fresh);
     else add(root, fresh);
   }
+  if (gave) aim(t); // once every message has what became of it
 }
 /** Puts cards into the conversation in place of `gone`: what is on screen stays where it was. */
 function inPlace(scroll, col, gone, put) {

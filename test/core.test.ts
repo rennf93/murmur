@@ -3438,6 +3438,15 @@ describe('the name, place and state of a session', () => {
     expect(display(back.handle)).toBe('Deploy the site');
   });
 
+  it.each<[string, Record<string, unknown>, string]>([
+    ['was given its handle', { handle: 'claude-proj' }, 'Deploy the site'],
+    ['takes its handle from its title', { title: 'Claude proj' }, 'Claude proj'],
+  ])('keeps a name on the handle of a new session that %s', (_how, extra, name) => {
+    titled();
+    const fresh = event('session-start', 'new', alive(3), extra);
+    expect([fresh.handle, display(fresh.handle)]).toEqual(['claude-proj', name]);
+  });
+
   it('keeps the name of a session cleared in its own process', () => {
     titled();
     event('session-start', 'again', alive(2));
@@ -4829,6 +4838,16 @@ describe('a session asking its user', () => {
       ['it was sent in an earlier turn', () => { const { said } = answered(); core.startTurn(id, null); return said; }],
       ['no turn was seen', () => answer(told())],
       ['it went to another as well', () => answered({ to: ['beta'] }).said],
+      ['it went to one more, who is listed after the owner', () => { register('zed'); return answered({ to: ['zed'] }).said; }],
+      // Another session joins in under the owner's message, and the answer goes to it alone.
+      ['it went to another than the owner', () => {
+        const start = told();
+        core.startTurn(id, start);
+        const theirs = core.reply('beta', { messageId: start, body: 'me too' }).result.messageId;
+        return core.reply(asker(), { messageId: theirs, body: 'noted' }).result.messageId;
+      }],
+      ['it offers two answers', () => answered({ body: 'Which?\n\nCHOICE: a | b' }).said],
+      ['it offers answers above spaces and an empty line', () => answered({ body: 'CHOICE: a | b   \n\n  ' }).said],
       ['it asks a question', () => answered({ kind: 'question' }).said],
       ['it is a blocker', () => answered({ kind: 'blocker' }).said],
       ['it asks for an action', () => answered({ kind: 'action' }).said],
@@ -4850,6 +4869,31 @@ describe('a session asking its user', () => {
       core.askOwner(id, 'Ship it?');
       expect(joinsOf(open()!)).toBeUndefined();
       expect(state(said)).toBe(before);
+    });
+
+    it.each([
+      ['one option', 'CHOICE: a'],
+      ['too many to offer', 'CHOICE: a | b | c | d | e | f | g'],
+      ['a long one', 'CHOICE: a | ' + 'b'.repeat(41)],
+      ['options in the middle of the text', 'CHOICE: a | b\nThat was all.'],
+    ])('takes an answer in that has no buttons to lose: %s', (_what, body) => {
+      const { said } = answered({ body });
+      core.askOwner(id, 'Ship it?');
+      expect(joinsOf(open()!)).toBe(said);
+    });
+
+    it('takes nothing in while two live sessions share the handle, and again once one has ended', () => {
+      const other = core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: 'd', host: alive(10) }).id;
+      store.db.prepare('UPDATE sessions SET handle = ? WHERE id = ?').run(asker(), other);
+      const first = answered();
+      core.askOwner(id, 'Ship it?');
+      expect([joinsOf(open()!), state(first.said)]).toEqual([undefined, 'queued']);
+      core.settleAsk(id);
+      core.sessionEvent({ event: 'session-end', client: 'claude', cliSessionId: 'd', host: alive(10) });
+      advance(60_001);
+      const { said } = answered({ body: 'fixed again' });
+      core.askOwner(id, 'Delete the logs?');
+      expect(joinsOf(open()!)).toBe(said);
     });
 
     it('leaves what the owner read as it is', () => {
@@ -4900,9 +4944,10 @@ describe('a session asking its user', () => {
 
     const boot = (machine: string, pid: number): HostRef => ({ ...alive(pid), machine, machineName: 'studio', machineFingerprint: 'f1', machineUptime: 1 });
     const start = (cli: string, host: HostRef): number => core.sessionEvent({ event: 'session-start', client: 'claude', cliSessionId: cli, host }).id;
-    type Way = [turn: 'thread' | 'channel', way: string, open: () => void, close: () => void];
+    type Way = [turn: 'thread' | 'channel', way: string, open: () => void, close: () => void, window?: boolean];
     const ways: Way[] = (['thread', 'channel'] as const).flatMap((turn) => [
       [turn, 'a typed prompt or the end of its session', () => undefined, () => core.settleAsk(id)],
+      [turn, 'its question window answered', () => undefined, () => core.settleAsk(id, true), true],
       [turn, 'a reboot', () => { id = start('old', boot('boot-1', 21)); }, () => { advance(60 * 60 * 1000); start('new', boot('boot-2', 22)); }],
       [turn, 'a new question in its place', () => undefined, () => {
         core.startTurn(id, turn === 'thread' ? store.messageById(store.messageById(open()!)!.inReplyTo!)!.id : null);
@@ -4915,14 +4960,14 @@ describe('a session asking its user', () => {
       ['was marked done', (q: number) => { core.read('boss', [q]); core.ack('boss', [q]); }, 'acknowledged', true],
       ['still waits while the owner answered what it holds', (_q: number, said: number) => { core.reply('boss', { messageId: said, body: 'good' }); }, 'replied', true],
     ] as const;
-    const table = ways.flatMap(([turn, way, before, close]) => owners.map(([what, owner, after, holds]) => [turn, way, what, before, close, owner, after, holds] as const));
+    const table = ways.flatMap(([turn, way, before, close, window = false]) => owners.map(([what, owner, after, holds]) => [turn, way, what, before, close, owner, after, holds, window] as const));
 
-    it.each(table)('under a %s, closed by %s, a question that %s', (turn, _way, _what, before, close, owner, after, holds) => {
+    it.each(table)('under a %s, closed by %s, a question that %s', (turn, _way, _what, before, close, owner, after, holds, window) => {
       before();
       const first = told();
       core.startTurn(id, turn === 'thread' ? first : null);
       const said = answer(first);
-      core.askOwner(id, 'Ship it?');
+      core.askOwner(id, 'Ship it?', window);
       const q = open()!;
       expect(joinsOf(q)).toBe(said);
       owner(q, said);
@@ -4980,6 +5025,16 @@ describe('a session asking its user', () => {
   });
 
   describe('asked again in another thread while it still waits', () => {
+    it('stays the one that the next question under nothing replaces', () => {
+      core.startTurn(id, null);
+      core.askOwner(id, 'Ship the build?');
+      const one = open()!;
+      core.askOwner(id, 'Ship the build?\n\nIt is green.');
+      core.startTurn(id, null);
+      core.askOwner(id, 'Delete the logs?');
+      expect([state(one), store.openQuestions(id).length]).toEqual(['acknowledged', 1]);
+    });
+
     const SETUP = 'Have you run the setup on the Mac?';
 
     it.each<[string, string, string]>([

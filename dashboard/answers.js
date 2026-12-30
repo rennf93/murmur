@@ -9,7 +9,7 @@ const OPTION_CHARS = 40;
 
 /** The options of a last line `CHOICE: a | b`, null without one, and none where they cannot be offered: too many, a long one, or one
     with a tag, since a press would tell whom the asker chose. */
-function offered(text) {
+export function offered(text) {
   const line = /(?:^|\n)CHOICE:(.*\|.*)$/.exec(text.trimEnd());
   if (!line) return null;
   const all = line[1].split('|').map((x) => x.trim());

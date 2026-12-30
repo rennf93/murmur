@@ -682,7 +682,7 @@ const LIVE = `run:(async () => {
   if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
 })()`;
 // The question is closed unread: what it held gets its card back, and the box keeps the focus and the words.
-const GIVEN_BACK = `run:(async () => {
+const GIVEN_BACK = (box_) => `run:(async () => {
   const a = await ${ARRIVES};
   const { chatTo } = await import('/jump.js');
   const q = a.ask();
@@ -691,8 +691,12 @@ const GIVEN_BACK = `run:(async () => {
   const fold = await a.until('the fold', () => document.querySelector('#conv-col details#c-' + a.did.id));
   fold.open = true;
   const box = await a.until('the box', () => document.querySelector('#tv-conv textarea'));
+  const whom = () => [...document.querySelectorAll('#tv-conv .dock *')].find((n) => !n.children.length && n.textContent.startsWith('Replying to'))?.textContent ?? '';
+  await a.until('the box on the question', () => whom().endsWith('m' + q.id));
+  ${box_ === 'chosen' ? "(await import('/state.js')).state.thread.conv.dock.reply(a.root);" : ''}
+  const before = whom();
   box.focus();
-  box.value = 'half a sentence';
+  box.value = '${box_ === 'typed' ? 'half a sentence' : ''}';
   const read = await a.until('a later card', () => document.querySelector('#conv-col #c-' + later[3].id));
   // Rows out of sight have a guessed height until they are drawn: scrolls there until they have theirs.
   const frame = () => new Promise((done) => requestAnimationFrame(done));
@@ -710,7 +714,24 @@ const GIVEN_BACK = `run:(async () => {
   for (let i = 0; i < 8; i++) await frame(); // the new card gets its height
   if (fold.isConnected) throw new Error('the fold stayed');
   if (Math.abs(read.getBoundingClientRect().top - top) > 1) throw new Error('what was being read moved');
-  if (document.activeElement !== box || box.value !== 'half a sentence') throw new Error('the box lost the focus or its words');
+  if (document.activeElement !== box || box.value !== '${box_ === 'typed' ? 'half a sentence' : ''}') throw new Error('the box lost the focus or its words');
+  if (${box_ === 'untouched' ? 'whom() === before' : 'whom() !== before'}) throw new Error('the box says ' + whom() + ' after ' + before);
+})()`;
+// Pinned, then taken in: the Pinned row opens the fold, and the pin comes off there.
+const PINNED_FOLD = `run:(async () => {
+  const a = await ${ARRIVES};
+  const { pinMessage } = await import('/pins.js');
+  await pinMessage(a.did.id);
+  a.ask();
+  const row = await a.until('the pinned row', () => document.querySelector('#pinlist [data-pin="' + a.did.id + '"]'));
+  row.click();
+  const fold = await a.until('the open fold', () => document.querySelector('#conv-col details#c-' + a.did.id + '[open]'));
+  const button = await a.until('its pin', () => fold.querySelector('.pin-b:not([hidden])'));
+  button.focus();
+  button.click();
+  await a.until('the pin off', () => button.hidden);
+  if (button.offsetParent) throw new Error('the button still shows');
+  if (document.activeElement !== fold.querySelector('summary')) throw new Error('the focus is on ' + document.activeElement.tagName);
 })()`;
 const JOINED_OVERVIEW = `run:(async () => {
   const a = await ${ARRIVES};
@@ -729,7 +750,10 @@ const STATES = [
   ['joins-open', 'chat/t180', '.msg', [JOINED_TALK, '#conv-col .msg-before', 'press:#conv-col .msg-before summary', '#conv-col .msg-before[open]', ONE_CARD], '#tv-conv'],
   ['joins-linked', 'chat/t180', '.msg', [JOINED('(q) => thread(q.threadId, q.joins)'), '#conv-col .msg-before[open]'], '#tv-conv'],
   ['joins-arrives', 'chat/t180', '.msg', [LIVE], '#tv-conv'],
-  ['joins-given-back', 'chat/t180', '.msg', [GIVEN_BACK], '#tv-conv'],
+  ['joins-given-back', 'chat/t180', '.msg', [GIVEN_BACK('typed')], '#tv-conv'],
+  ['joins-given-back-follows', 'chat/t180', '.msg', [GIVEN_BACK('untouched')], '#tv-conv'],
+  ['joins-given-back-chosen', 'chat/t180', '.msg', [GIVEN_BACK('chosen')], '#tv-conv'],
+  ['joins-pinned', 'chat/t180?list=threads', '.msg', [PINNED_FOLD], '#tv-conv'],
   ['joins-overview', 'overview', '.att', [JOINED_OVERVIEW], '.ans'],
   ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
   ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {
