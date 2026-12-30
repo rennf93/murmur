@@ -43,6 +43,11 @@ const PICTURES = [
   ['tags', 'chat', DESKTOP, `${BESIDE_WAITING}
     const box = await find('.dock-ta'); box.focus(); box.value = 'Can you check this, @'; box.setSelectionRange(box.value.length, box.value.length);
     box.dispatchEvent(new Event('input', { bubbles: true })); await find('.tag-list [role=option]');`],
+  ['entire-reviews', 'entire/review/ada/harbor/83', [1440, 1040], `await find('.en-review button', 'Approve'); await find('.en-part', 'Findings');`],
+  ['entire-memories', 'entire/memories?q=the&all=1', [1440, 1090], `click(await find('.en-mem[data-id$="000001"] .en-mem-text'));
+    await find('.en-mem[data-id$="000001"] .en-links a'); await find('.en-mem[data-id$="000001"] .en-acts');`],
+  ['entire-agents', 'entire/agents', [1440, 880], `await find('.en-agents .tbl tbody tr', 'docs-site'); await find('.en-agents .en-ses');`],
+  ['phone-entire', 'entire/review/ada/harbor/83', PHONE, `await find('.en-review button', 'Approve');`],
   // The picture on the demo's page, in docs/demo/ as PNG.
   ['preview', 'overview', PREVIEW, `await find('.att', 'Which retry limit'); await find('.talk-r');`],
 ];

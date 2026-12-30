@@ -465,6 +465,9 @@ When the broker is not running, the page says since when it noticed and shows th
 
 **Entire** (`g` then `e`; on a phone under **More**) is in the rail while the `entire` command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. Its tabs are **Reviews**, the open reviews of your Entire projects, which you can decide on there, [**Memories**](#memories) and [**Agents**](#agents).
 
+![The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread](assets/dashboard/entire-reviews-light.webp#only-light)
+![The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread](assets/dashboard/entire-reviews-dark.webp#only-dark)
+
 **Needs you**, on top, lists a review, in progress or quiet, where an approval is all that is missing (**Waits for your approval**) or whose session's message waits for you (**… asks you**, which opens that message; the review says its first line). The number on **Reviews** counts these. Dependency updates never go there: their heading says how many wait for your approval, and those stand first in it. When only they wait, the page says **Nothing needs you, except …**, and pressing the words opens them.
 
 Every open review is looked at in the background, those in progress first, then quiet ones, then updates, at most 100. Until all were, **Nothing needs you** is not said; a line says how many are still being looked at or could not be.
@@ -483,6 +486,9 @@ If the branch or anything else you saw changed in the meantime, nothing is decid
 
 **Memories** searches what Entire Brain has written down, in the checkouts on this computer that sessions worked in and online, for repositories that have memories there. One field, asked when you press Enter; the address keeps the search, so Back and a reload bring it back. Filter by repository or kind, or add **Also replaced and retracted**. Later answers go below the ones you read. A line says how far it was looked, what could not be asked, and that with `ENTIRE_BRAIN_NO_EGRESS` set only this computer is asked.
 
+![The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract](assets/dashboard/entire-memories-light.webp#only-light)
+![The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract](assets/dashboard/entire-memories-dark.webp#only-dark)
+
 A row has the text, its kind and repository, whether it is here, online or both, and its date; one that was replaced or retracted is struck through and says so. Press it for its commit, session and review, for what replaced it and what it replaced, and for the buttons on an active one:
 
 - **Keep** marks an online memory as looked at. No window.
@@ -496,6 +502,9 @@ A search on this computer counts in Brain as a use, as an agent's does.
 ### Agents
 
 **Agents** says whether the agents record and remember. A table has each repository with commits of yours in the last 7 days: **Commits**, **With checkpoint**, **Waiting** (checkpoints the next `git push` sends), **New memories** (with **since** a day while murmur has not counted for 7 days) and **Brain asked**. What cannot be said reads **not known**. A cell is marked, with a sentence below, when under 90% of the commits have a checkpoint, more than 20 wait, or there are commits and no new memory in 7 days. Below are the sessions Entire has of the last 30 days, 20 at first.
+
+![The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days](assets/dashboard/entire-agents-light.webp#only-light)
+![The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days](assets/dashboard/entire-agents-dark.webp#only-dark)
 
 A commit's window and a session's page also name a review of their branch, with a link, once the Entire page has loaded the reviews in that browser tab. They ask Entire nothing.
 
@@ -575,6 +584,8 @@ Sign in as on any other device. **Overview**, **Chat**, **Groups**, **Sessions**
 ![A group conversation on a phone](assets/dashboard/phone-chat-dark.webp#only-dark){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-light.webp#only-light){ width="390" }
 ![Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom](assets/dashboard/phone-overview-dark.webp#only-dark){ width="390" }
+![A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding](assets/dashboard/phone-entire-light.webp#only-light){ width="390" }
+![A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding](assets/dashboard/phone-entire-dark.webp#only-dark){ width="390" }
 
 ## Tooltips
 

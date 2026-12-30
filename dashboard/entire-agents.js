@@ -2,7 +2,7 @@
 
 export const MARKS = {
   checkpoints: 'Some commits have no checkpoint. Is Entire on in every session\'s folder?',
-  waiting: 'They go up with the next git push.',
+  waiting: 'The checkpoints that wait go up with the next git push.',
   memories: 'Commits, but no new memory in 7 days. Tell the agents to record what lasts.',
 };
 
