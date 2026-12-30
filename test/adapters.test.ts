@@ -349,6 +349,17 @@ describe('hummin usage report', () => {
     expect(sent.report.days[0].intro).toBeGreaterThanOrEqual(INSTRUCTIONS.length);
   });
 
+  it('hummin reports what a resumed session already holds as soon as it joins', async () => {
+    entries.push(answer(at(22, 12, 0), { input: 5, cacheRead: 90 }), compaction(at(22, 12, 1), {}));
+    const [from, mine] = [requests.length, fire];
+    const resumed = await hummin();
+    fire = mine;
+    await resumed.run('murmur_status', {});
+    await resumed.close();
+    expect(requests.slice(from).find((f) => f.type === 'usage')?.report)
+      .toMatchObject({ record: 'h1', context: 95, days: [{ day: '2026-12-22', compactions: 1 }] });
+  });
+
   it('hummin splits days in order, names the last model and sends nothing negative', async () => {
     entries.push(
       answer(at(23, 12, 0), { output: 4 }, 'first'),

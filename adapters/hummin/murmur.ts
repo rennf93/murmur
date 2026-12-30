@@ -351,6 +351,15 @@ export default function murmur(pi: ExtensionAPI): void {
 		return { record: sessionId, model, days: sorted, ...(context === 0 ? {} : { context }) };
 	}
 
+	function sendUsage(c: Client, after: Promise<unknown>): void {
+		// Taken now: a one-shot run makes the context stale before the broker answers.
+		const manager = sessionCtx?.sessionManager;
+		quiet(after.then(() => {
+			const report = usageReport(manager);
+			return report && c.request({ type: "usage", report });
+		}));
+	}
+
 	function onEvent(f: Json): void {
 		const payload = f.payload as Json | Json[] | undefined;
 		if (f.event === "push" && payload && !Array.isArray(payload)) {
@@ -389,7 +398,10 @@ export default function murmur(pi: ExtensionAPI): void {
 				scheduleReconnect();
 			});
 			client = c;
-			const r = (await c.request(sessionFrame("session-start"))) as { handle?: string; intro?: string } | null;
+			const started = c.request(sessionFrame("session-start"));
+			// A resumed session holds its history before its first turn.
+			sendUsage(c, started);
+			const r = (await started) as { handle?: string; intro?: string } | null;
 			if (r?.handle) handle = r.handle;
 			whoami = r?.intro ?? "";
 			if (busy) quiet(c.request(sessionFrame("prompt")));
@@ -461,14 +473,7 @@ export default function murmur(pi: ExtensionAPI): void {
 
 	pi.on("agent_end", () => {
 		busy = false;
-		const c = client;
-		if (!c) return;
-		// Taken now: a one-shot run makes the context stale before the broker answers.
-		const manager = sessionCtx?.sessionManager;
-		quiet(c.request(sessionFrame("stop")).then(() => {
-			const report = usageReport(manager);
-			return report && c.request({ type: "usage", report });
-		}));
+		if (client) sendUsage(client, client.request(sessionFrame("stop")));
 	});
 
 	pi.on("session_shutdown", () => {
