@@ -353,6 +353,20 @@ const WAITING_CARD = `(async () => {
   };
   same('left', { answer, To: box('.foot-lbl'), text: box('.msg-body') });
   same('right', { answer: [...card.querySelectorAll('.ans-b')].at(-1).getBoundingClientRect(), id: box('.idchip'), text: box('.msg-main') });
+  // The longest id there will be for a long time, beside names that end short of it, at it and past the line.
+  const [chip, who] = [card.querySelector('.msg-tools > .idchip'), card.querySelector('.msg-name')];
+  const real = [chip.textContent, who.textContent];
+  chip.textContent = 'm1234567';
+  for (const name of ['schema-check', 'release-coordinator1', 'compatibility-reviewer-payments-api']) {
+    who.textContent = name;
+    const id = chip.getBoundingClientRect();
+    const under = [...card.querySelectorAll('.msg-main > .msg-l1 > *')].filter((n) => {
+      const r = n.getBoundingClientRect();
+      return r.right > id.left && r.left < id.right && r.bottom > id.top && r.top < id.bottom;
+    });
+    if (under.length) throw new Error('the id lies over ' + under.map((n) => n.textContent).join(', ') + ' beside ' + name);
+  }
+  [chip.textContent, who.textContent] = real;
 })()`;
 // A finger opens a thread and comes back: the row has the focus, and no buttons over its time. The keyboard brings them.
 const NO_BAR = `(async () => {
