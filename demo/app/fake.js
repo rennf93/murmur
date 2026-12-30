@@ -1474,6 +1474,11 @@ function phoneWrite(b) {
 /* The reviews of the Entire page: invented. `?demo=` picks a state to look at: many, quiet, except, unlooked, looking, held,
    signed-out, slow, unknown, missing or failed. */
 const DEMO = new URL('http://demo.invalid/' + (window.location?.search ?? '')).searchParams.get('demo');
+// Display names: one that says the handle again and one that says something else.
+if (DEMO === 'names') {
+  peer('web-builder').display = 'web-builder';
+  peer('reviewer').display = 'API reviewer';
+}
 // In minutes, as ago() counts.
 const IN_HOUR = 60;
 const IN_DAY = 24 * IN_HOUR;

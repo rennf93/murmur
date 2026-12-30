@@ -2,7 +2,7 @@
 import { h, icon, skRow } from '../dom.js';
 import { state } from '../state.js';
 import {
-  COMPACTED_SAYS, CONTEXT_SAYS, SHORT, STATE_SAYS, clientName, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl
+  COMPACTED_SAYS, CONTEXT_SAYS, SHORT, STATE_SAYS, clientName, handleApart, machineOf, nameOf, nameTip, peerOf, peerSince, plural, timeEl, underName
 } from '../format.js';
 import { once, openMenu } from '../windows.js';
 import { ALL, downloadBtn } from '../download.js';
@@ -119,16 +119,15 @@ function filterMenu(anchor, label, key, values) {
 const pickBox = (p) => h('input', { type: 'checkbox', class: 'cb', 'data-k': 'c:' + p.handle, 'aria-label': 'Select ' + nameOf(p.handle),
   tip: 'Pick it for an action on several; Shift+Click takes a range',
   checked: view.picked.has(p.handle), onclick: (e) => pick(p.handle, e.shiftKey) });
-const underName = (p) => (p.display ? p.handle : clientName(p.client) || 'Unknown client');
 /** The face and the name. Following the link takes the face along to the session's page. */
-function whoBox(p, folder) {
+function whoBox(p, under, folder) {
   const av = avatar(p.handle, '', p.presence);
   if (p.handle === opened) av.classList.add('hero');
   const travel = () => { for (const x of table.body.querySelectorAll('.hero')) x.classList.remove('hero'); av.classList.add('hero'); opened = p.handle; };
   const node = h('div', { class: 'who' }, av, h('div', null,
     h('a', { class: 'who-name', href: link(p.handle), 'data-k': p.handle, onclick: travel, tip: nameTip(p.handle) },
       h('span', { class: 'clip', text: nameOf(p.handle) })),
-    h('small', { class: 'clip', text: underName(p) }), folder));
+    under ? h('small', { class: 'clip', text: under }) : null, folder));
   return { node, travel };
 }
 const machineText = (p) => (p.machine ? cut(machineOf(p.machine)) : muted('Unknown'));
@@ -148,6 +147,9 @@ function compactedBox(p) {
     p.compactions ? h('span', { class: 'num', tip: COMPACTED_SAYS, text: plural(p.compactions, 'time', 'times') }) : null,
     p.context ? h('small', { class: 'muted num', tip: CONTEXT_SAYS, text: SHORT.format(p.context) + ' context' }) : null);
 }
+// A session goes on with the murmur it was started with, so an old one reports less until it is started again.
+const notReported = () => h('span', { class: 'muted', text: 'Unknown',
+  tip: 'This session has not reported it. Claude Code, Codex and Hummin do; one that was open while murmur was updated may need a restart first' });
 const sortCompacted = () => {
   view.sort = view.sort ? null : 'compacted';
   paintTable();
@@ -160,7 +162,8 @@ const actButton = (p) => h('button', { type: 'button', class: 'icon-btn sm', 'da
 const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
 function sessionRow(p) {
   // Where the table has no room for the folder's column, it goes before what the line under the name says.
-  const who = whoBox(p, h('small', { class: 'clip fold-mid', tip: [p.machine && machineOf(p.machine), p.cwd, underName(p)].filter(Boolean).join(' \u00b7 '),
+  const who = whoBox(p, underName(p), h('small', { class: 'clip fold-mid',
+    tip: [p.machine && machineOf(p.machine), p.cwd, underName(p)].filter(Boolean).join(' \u00b7 '),
     text: (p.cwd ? baseName(p.cwd) : 'Unknown folder') + ' \u00b7 ' + underName(p) }));
   const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
     h('td', { class: 'pick-cell' }, pickBox(p)),
@@ -176,15 +179,15 @@ function sessionRow(p) {
 }
 const fact = (label, ...value) => [h('dt', { text: label }), h('dd', null, value)];
 function sessionCard(p) {
-  const who = whoBox(p);
+  const who = whoBox(p, handleApart(p));
   const card = h('article', { class: 'panel card-box' + (view.picked.has(p.handle) ? ' on' : '') },
     h('div', { class: 'card-h' }, who.node, pickBox(p), actButton(p)),
     h('div', null, stateCell(p)),
     h('dl', { class: 'card-facts' },
-      p.display ? fact('Client', clientName(p.client) || muted('Unknown')) : null, // otherwise the line under the name says it
+      fact('Client', clientName(p.client) || muted('Unknown')),
       fact('Machine', machineText(p)), fact('Folder', folderText(p)),
       fact('Groups', groupBadges(p)), fact('Unanswered', meter(p)),
-      p.compactions || p.context ? fact('Compacted', compactedBox(p)) : null));
+      fact('Compacted', p.compactions || p.context ? compactedBox(p) : notReported())));
   return rowLink(card, link(p.handle), who.travel);
 }
 const selectAll = (list, cls) => {
