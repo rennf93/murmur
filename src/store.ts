@@ -2,7 +2,7 @@ import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { isLocal } from './models.js';
 import type { Provider } from './models.js';
-import { CARD_KINDS, WORK_HASHES_MAX } from './protocol.js';
+import { WORK_HASHES_MAX } from './protocol.js';
 import type { AssistantChange, OpenPoints, ThreadAbout, WorkCommit } from './protocol.js';
 import {
   THREAD_WINDOW_DEFAULT, USAGE_PART_MAX, type ServedKind, type ThreadFilter, type UsageListResult, type UsagePart, type UsageReport,
@@ -1672,10 +1672,9 @@ export class Store {
     const since = this.stmt('SELECT COUNT(*) AS n FROM messages WHERE thread_id IN (' + GROUP_THREADS_SQL + ') AND created_at >= ?')
       .get(group, sinceMs) as CountRecord;
     const unanswered = this.stmt(
-      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
-      'WHERE ' + OWN_OR_ASKED_SQL('m.thread_id', LISTED_THREADS_SQL) + ' AND d.recipient IN (SELECT value FROM json_each(?)) AND d.state IN ' + UNREAD_STATES_SQL +
-      ' AND m.to_all = 0 AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
-    ).get(group, asked, JSON.stringify(members), ...CARD_KINDS) as CountRecord;
+      'SELECT COUNT(*) AS n ' + WAITING_FROM_SQL +
+      ' WHERE ' + OWN_OR_ASKED_SQL('m.thread_id', LISTED_THREADS_SQL) + ' AND d.recipient IN (SELECT value FROM json_each(?)) AND ' + WAITING_SQL,
+    ).get(group, asked, JSON.stringify(members)) as CountRecord;
     return { latest: latest === undefined ? null : toMessageRow(latest), since: since.n, unanswered: unanswered.n };
   }
 
@@ -3115,14 +3114,9 @@ export class Store {
     return rec === undefined ? 0 : rec.n;
   }
 
-  // Unread messages that ask for something: all but the kinds that only inform.
-  unansweredFor(recipient: string): number {
-    const rec = this.stmt(
-      'SELECT COUNT(*) AS n FROM deliveries d JOIN messages m ON m.id = d.message_id ' +
-      'WHERE d.recipient = ? AND d.state IN ' + UNREAD_STATES_SQL +
-      ' AND m.to_all = 0 AND (m.kind IS NULL OR m.kind NOT IN (' + placeholders(CARD_KINDS.length) + '))',
-    ).get(recipient, ...CARD_KINDS) as CountRecord;
-    return rec.n;
+  // The messages that wait for the session's answer, by the one rule of the waiting filter.
+  unansweredFor(recipient: string): number[] {
+    return (this.stmt('SELECT m.id ' + WAITING_FROM_SQL + ' WHERE d.recipient = ? AND ' + WAITING_SQL).all(recipient) as Array<{ id: number }>).map((r) => r.id);
   }
 
   // Who waits, by the one rule of the waiting filter, for what was sent in the
