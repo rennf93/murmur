@@ -72,7 +72,7 @@ It asks only while somebody opens the page, opens a review, or presses **Refresh
 
 **Memories** asks only when you search or open one. A search runs `entire brain recall` in each checkout, and asks Entire online for the repositories that Brain has connected there (their `hosted.json`) and that have memories there, which it asks each once; with `ENTIRE_BRAIN_NO_EGRESS` set nothing is asked online. Opening a memory searches again with its first 300 characters, in the checkout and, when the memory is online, at Entire. For one that is only here, only its id goes to Entire. **Keep**, **Replace** and **Retract** call Entire for the online one and `entire brain remember` and `entire brain memories retract` for the one here.
 
-**Agents** runs `git log` and `entire brain memories status` in each checkout, `entire checkpoint list --outgoing` where there are commits, and asks Entire for your last 200 sessions. Brain dates no memory, so murmur keeps one count of memories per repository and day, eight days of it, in `entire-memories.json` in the murmur home.
+**Agents** runs `git log` and `entire brain memories status` in each checkout, `entire checkpoint list --outgoing` where there are commits, and asks Entire for your last 200 sessions. Brain dates no memory, so murmur keeps one count of memories per repository and day, those of the last 7 days and the newest one from before them, in `entire-memories.json` in the murmur home.
 
 For **Waiting checkpoints** it runs `entire checkpoint list --outgoing` in the checkout on this computer. The answers are kept in memory only, until the dashboard stops.
 

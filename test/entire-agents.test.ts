@@ -89,15 +89,20 @@ describe('how the agents use the three', () => {
     ['none since a count of 7 days ago', { [dayAgo(7)]: 5 }, { added: 0, since: null }, true],
     ['one since then', { [dayAgo(7)]: 4 }, { added: 1, since: null }, false],
     ['the oldest count is 6 days old', { [dayAgo(6)]: 5 }, { added: 0, since: dayAgo(6) }, false],
-    ['the only older count is 8 days old', { [dayAgo(8)]: 1 }, { added: 0, since: dayAgo(0) }, false],
+    ['none since a count of 8 days ago', { [dayAgo(8)]: 5 }, { added: 0, since: null }, true],
+    ['some since a count of 8 days ago', { [dayAgo(8)]: 1 }, { added: 4, since: dayAgo(8) }, false],
+    ['of two older counts the newer one counts', { [dayAgo(30)]: 1, [dayAgo(9)]: 5 }, { added: 0, since: null }, true],
+    ['a count of 7 days ago beats an older one', { [dayAgo(9)]: 1, [dayAgo(7)]: 5 }, { added: 0, since: null }, true],
     ['some were retired since', { [dayAgo(7)]: 9 }, { added: 0, since: null }, true],
   ])('tells the new memories: %s', async (_, days, memories, marked) => {
     set(['atline']);
-    kept({ 'ada/atline': days, 'ada/gone': { [dayAgo(9)]: 1 }, 'ada/quiet': { [dayAgo(2)]: 3, x: 'y' } });
+    kept({ 'ada/atline': days, 'ada/gone': { [dayAgo(9)]: 1 }, 'ada/quiet': { [dayAgo(2)]: 3, x: 'y' }, 'ada/void': { x: 'y' } });
     const { value } = await agents();
     expect(value!.repos[0]).toMatchObject({ memories, marks: marked ? ['memories'] : [] });
     const file = JSON.parse(readFileSync(join(home, 'entire-memories.json'), 'utf8')) as Record<string, object>;
-    expect(Object.keys(file).sort()).toEqual(['ada/atline', 'ada/quiet']);
+    expect(Object.keys(file).sort()).toEqual(['ada/atline', 'ada/gone', 'ada/quiet']);
+    // One count from 7 or more days ago stays: the newest.
+    expect(Object.keys(file['ada/atline']!).filter((d) => d <= dayAgo(7))).toEqual(Object.keys(days).filter((d) => d <= dayAgo(7)).sort().slice(-1));
     expect(file['ada/atline']).toMatchObject({ [dayAgo(0)]: 5 });
   });
 

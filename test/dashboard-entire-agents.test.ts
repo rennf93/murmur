@@ -37,7 +37,7 @@ describe('the cells of the agents', () => {
   it.each<[object, string]>([
     [{ memories: null }, 'not known'],
     [{ memories: { added: 0, since: null } }, '0'],
-    [{ memories: { added: 3, since: '2026-12-29' } }, '3 since Tue'],
+    [{ memories: { added: 3, since: '2026-12-29' } }, '3 since Dec 29'],
   ])('says the new memories of %o', (more, expected) => {
     expect(lib.memoriesSays(repo(more).memories)).toBe(expected);
   });
