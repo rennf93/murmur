@@ -884,6 +884,8 @@ export interface Pin {
   // The newest part of the pinned chain, and its row as threads lists it.
   threadId: number;
   thread: ThreadListEntry;
+  // Every part of a pinned thread that has more than one, oldest first.
+  parts?: number[];
   // Set for a pinned message; threadId is the part it stands in.
   message?: { id: number; threadId: number; sender: string; createdAt: number; firstLine: string };
 }

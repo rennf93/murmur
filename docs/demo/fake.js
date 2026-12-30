@@ -1352,7 +1352,8 @@ function pinList() {
   return { pins: pins.map(({ threadId, messageId, at }) => {
     const m = messageId ? byId(messageId) : null;
     const newest = newestPart(threadId);
-    return { at, threadId: newest, thread: threadEntry(newest),
+    const parts = [...threads.keys()].filter((id) => newestPart(id) === newest).sort((a, b) => a - b);
+    return { at, threadId: newest, thread: threadEntry(newest), ...(m || parts.length < 2 ? {} : { parts }),
       ...(m ? { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } } : {}) };
   }) };
 }

@@ -7,7 +7,7 @@ interface Pins {
   pinThread: (t: object) => Promise<void>; pinMessage: (id: number) => Promise<void>; pinButton: (m: { id: number }) => Fake;
 }
 interface State { pins: object[] | null; index: Map<number, object> }
-const THREAD = { at: 2, threadId: 9, thread: { threadId: 9 } };
+const THREAD = { at: 2, threadId: 9, thread: { threadId: 9 }, parts: [5, 8, 9] };
 const MESSAGE = { at: 1, threadId: 7, thread: { threadId: 7 }, message: { id: 70, threadId: 7, sender: 'ann', createdAt: 1, firstLine: 'Which port?' } };
 
 afterEach(() => {
@@ -35,8 +35,8 @@ async function pins(known: object[] | null, answer: () => object = () => ({ pins
 describe('what is pinned', () => {
   it.each<[string, object, boolean]>([
     ['the thread', { id: 9 }, true],
-    ['an earlier part of its chain', { id: 5, chainEnd: 9 }, true],
-    ['the part before it', { id: 8, continuedBy: 9 }, true],
+    ['an earlier part of its chain', { id: 5 }, true],
+    ['a thread that is none of its parts', { id: 6 }, false],
     ['a thread with a pinned message', { id: 7 }, false],
   ])('%s', async (_, thread, on) => {
     const p = await pins([THREAD, MESSAGE]);

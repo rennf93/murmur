@@ -1770,18 +1770,18 @@ export class MurmurCore {
   }
 
   pins(rowsOf: (ids: number[]) => ThreadListEntry[]): Pin[] {
-    const found = this.store.listPins();
+    const found = this.store.listPins().map((p) => ({ ...p, threadId: p.parts.at(-1)! }));
     if (found.length === 0) {
       return [];
     }
     const rows = new Map(rowsOf([...new Set(found.map((p) => p.threadId))]).map((t) => [t.threadId, t]));
-    return found.map(({ threadId, messageId, at }) => {
+    return found.map(({ threadId, parts, messageId, at }) => {
       const m = messageId === 0 ? null : this.store.messageById(messageId)!;
       return {
         at,
         threadId,
         thread: rows.get(threadId)!,
-        ...(m === null ? {} : { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } }),
+        ...(m === null ? (parts.length > 1 ? { parts } : {}) : { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } }),
       };
     });
   }

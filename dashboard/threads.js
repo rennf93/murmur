@@ -298,7 +298,8 @@ export function renderList() {
   renderChips();
   const rows = currentRows();
   const { pins, rest } = shownRows();
-  for (const id of [...state.picked]) if (!threadsShown().some((r) => r.id === id)) unpickThread(id);
+  const onScreen = new Set([...pins.filter((r) => !r.message), ...rest].map((r) => r.id));
+  for (const id of [...state.picked]) if (!onScreen.has(id)) unpickThread(id);
   // Rows that answer another question are not new ones.
   const asked = state.view === 'waiting' ? 'waiting ' + state.words : listQS;
   if (answered !== asked) {

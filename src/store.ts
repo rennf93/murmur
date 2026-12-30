@@ -1707,12 +1707,13 @@ export class Store {
     }
   }
 
-  // Newest pin first; threadId is the newest part of the chain.
-  listPins(): Array<{ threadId: number; messageId: number; at: number }> {
-    return this.stmt(
-      'SELECT (WITH RECURSIVE c(id) AS (SELECT p.thread_id UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT MAX(id) FROM c) AS threadId, ' +
+  // Newest pin first; parts: the threads of the chain, oldest first.
+  listPins(): Array<{ parts: number[]; messageId: number; at: number }> {
+    const rows = this.stmt(
+      'SELECT (WITH RECURSIVE c(id) AS (SELECT p.thread_id UNION SELECT t.id FROM threads t JOIN c ON t.continues = c.id) SELECT group_concat(id) FROM c) AS parts, ' +
       'p.message_id AS messageId, p.at FROM pins p ORDER BY p.at DESC, p.rowid DESC',
-    ).all() as Array<{ threadId: number; messageId: number; at: number }>;
+    ).all() as Array<{ parts: string; messageId: number; at: number }>;
+    return rows.map((r) => ({ ...r, parts: r.parts.split(',').map(Number).sort((a, b) => a - b) }));
   }
 
   pinnedMessages(threadId: number): Set<number> {

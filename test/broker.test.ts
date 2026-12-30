@@ -1984,6 +1984,8 @@ describe('pins', () => {
     await pin({ threadId: other.threadId, on: false });
     await pin({ threadId: other.threadId, on: false });
     await pin({ threadId: next, on: true });
+    // Each part says that it is pinned.
+    expect((await pin()).map((p) => p.parts)).toEqual([[sent.threadId, next], undefined]);
     expect((await pin({ threadId: sent.threadId, on: false })).map((p) => p.message?.id)).toEqual([sent.messageId]);
     expect(await pin({ messageId: sent.messageId, on: false })).toEqual([]);
   });

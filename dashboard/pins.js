@@ -6,8 +6,8 @@ import { pinCall } from './store.js';
 
 /** A broker from before pins knows none: nothing offers them then. */
 export const canPin = () => state.pins !== null;
-/** A pin stands on the whole chain of a thread and is listed with its newest part. */
-export const threadPinned = (t) => canPin() && state.pins.some((p) => !p.message && p.threadId === (t.chainEnd || t.continuedBy || t.id));
+/** A pin stands on every part of a thread. */
+export const threadPinned = (t) => canPin() && state.pins.some((p) => !p.message && (p.threadId === t.id || !!p.parts?.includes(t.id)));
 export const messagePinned = (id) => canPin() && state.pins.some((p) => p.message?.id === id);
 /** A thread of the list, as the open one names itself. */
 export const listed = (id) => ({ ...state.index.get(id), id });
