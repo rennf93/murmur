@@ -39,6 +39,8 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
 | **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
 | The **Entire** page of the dashboard, when somebody opens or refreshes it | Entire | Ids and names of repositories, branch names and review numbers |
+| **Memories** on that page: a search, or opening a memory | Entire, for repositories that have memories online | The words of the search, and the names and ids of repositories. The first 300 characters of an online memory you open; only the id of one that is here alone |
+| **Keep**, **Replace** or **Retract** on a memory that is online | Entire | The decision, the memory's id and, for **Replace**, the new text |
 | A button on a review or a finding on that page | Entire | The decision, the commit it is about, and what you wrote with it |
 | **Entire**, record, with a `private` or `code` repository | The Git repository you picked for its checkpoints | [Checkpoints](#recording-with-entire): whole conversations, file contents included |
 
@@ -87,9 +89,9 @@ Commits, titles and the answers about them are kept in the database (0600). A se
 - A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour). A computer clock set forward by 30 days or more therefore signs every browser out.
 - The address, sharing, start with the computer, new codes and signing other browsers out work only from the computer itself.
 
-### Deciding on reviews
+### Deciding on the Entire page
 
-Every signed-in browser, the phone included, can approve and merge in your name on the **Entire** page, with the `entire` login of the computer that runs murmur. Signing that browser out, or turning sharing off for another device, ends it. Plain HTTP on the home network does not protect the browser's key (see below), so someone who copied it can do the same. Tailscale encrypts the way in.
+Every signed-in browser, the phone included, can approve and merge, and keep, replace or retract memories, in your name on the **Entire** page, with the `entire` login of the computer that runs murmur. Signing that browser out, or turning sharing off for another device, ends it. Plain HTTP on the home network does not protect the browser's key (see below), so someone who copied it can do the same. Tailscale encrypts the way in.
 
 ### What plain HTTP does not protect
 

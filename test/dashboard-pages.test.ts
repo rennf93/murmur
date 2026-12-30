@@ -2332,6 +2332,67 @@ describe('a review that could not be asked for', () => {
   });
 });
 
+describe('a memory on the Entire page', () => {
+  const ID = 'fact:' + 'a'.repeat(32);
+  const memory = (text: string): object => ({ id: ID, repo: 'ada/harbor', text, kind: 'gotcha', status: 'active', here: true, online: true });
+  const later = (): Promise<unknown> => new Promise((r) => setImmediate(r));
+
+  /** The page with one memory found and opened. `now` is what the next read of it and of the search answers, `act` what a press gets. */
+  async function openedRow(): Promise<{ host: El; now: { at: number; text: string; act: () => unknown }; refresh: () => Promise<void>; off: () => boolean[] }> {
+    const now = { at: 1000, text: 'Tides first', act: (): unknown => ({ ok: true, at: 1500 }) };
+    const got = await open('entire', (url: string) => {
+      if (url.includes('entire/act')) return now.act();
+      if (url.includes('entire/reviews')) return { value: { rows: [], failed: [] }, at: 1, asking: false };
+      if (url.includes('entire/memories')) return { value: { rows: [memory(now.text)], failed: [], kinds: [], asked: { here: 1, online: 1 } }, at: now.at, asking: false };
+      return { value: { memory: memory(now.text), unsure: [], newer: [], older: [] }, at: now.at, asking: false };
+    }, () => undefined, '?q=a', ['memories']);
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: object };
+    Object.assign(el, { live: new El('div') });
+    const rows = (): El[] => got.host.find((n) => n.className === 'en-mem');
+    document.querySelectorAll = ((sel: string) => (sel === '.en-mem' ? rows() : [])) as unknown as Document['querySelectorAll'];
+    await later();
+    press(got.host, 'm:ada/harbor/' + ID);
+    await later();
+    return {
+      host: got.host, now,
+      refresh: async () => { got.host.find((n) => n.tag === 'button' && n.textContent === 'Refresh')[0]!.listeners.click!(); await later(); },
+      off: () => got.host.find((n) => n.tag === 'button' && ['Keep', 'Replace', 'Retract'].includes(n.textContent)).map((n) => n.disabled),
+    };
+  }
+
+  it.each<[string, () => unknown, number]>([
+    ['murmur answered', () => ({ ok: true, at: 1500 }), 1500],
+    ['murmur gave no answer', () => { throw new Error('gone'); }, 1100],
+  ])('keeps its buttons off until it was read after the decision: %s', async (_n, answer, decided) => {
+    const page = await openedRow();
+    let end = (): void => undefined;
+    page.now.act = () => new Promise((done) => { end = () => done(undefined); }).then(answer);
+    press(page.host, 'keep:ada/harbor/' + ID);
+    // Read while the decision is still on its way.
+    page.now.at = 1100;
+    await page.refresh();
+    end();
+    await later();
+    await later();
+    expect(page.off()).toEqual([true, true, true]);
+    page.now.at = decided + 100;
+    await page.refresh();
+    expect(page.off()).toEqual([false, false, false]);
+  });
+
+  it('is not replaced by an older answer that arrives late, in the list or in the opened row', async () => {
+    const page = await openedRow();
+    Object.assign(page.now, { at: 900, text: 'What it said before' });
+    await page.refresh();
+    // Closed, the row says what the search found.
+    for (const shut of [false, true]) {
+      if (shut) press(page.host, 'm:ada/harbor/' + ID);
+      expect(page.host.textContent).toContain('Tides first');
+      expect(page.host.textContent).not.toContain('What it said before');
+    }
+  });
+});
+
 describe('the Entire place', () => {
   it('is offered to keys and search only while the rail has its entry', async () => {
     await open('entire', { value: null, at: null, asking: false });

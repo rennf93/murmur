@@ -396,7 +396,7 @@ describe('the demo in the docs', () => {
   it('keeps the switches for commits in the demo, and searches further only where one is on', async () => {
     const lines = async (): Promise<number> => (await demo('/api/deeper', { query: 'limit' })).lines.length;
     expect(await lines()).toBe(1);
-    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 4 });
+    expect(await demo('/api/work', { online: true })).toMatchObject({ commits: true, brain: true, online: true, here: true, known: 5 });
     expect(await lines()).toBe(2);
     await demo('/api/work', { commits: false, brain: false, online: false });
     expect([await lines(), (await demo('/api/commits?session=api-builder')).commits]).toEqual([0, []]);

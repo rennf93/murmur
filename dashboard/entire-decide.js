@@ -1,9 +1,9 @@
 /* The buttons of a review and of its findings, and their windows. One press is one request, never a second try. What is sent
    as seen is the answer that was on screen when the button was pressed. */
-import { el, h } from './dom.js';
+import { h } from './dom.js';
 import { api } from './api.js';
 import { nameOf } from './format.js';
-import { closeLayer, confirmDialog, once, toast } from './windows.js';
+import { confirmDialog, once, toast } from './windows.js';
 import { UNSURE, buttonsOf, madeBy, mergeLabel, resultSays, seenOf, whyNone } from './entire-decisions.js';
 import { entireUrl, keyOf, nameOfReview, troubleSays } from './entire-reviews.js';
 
@@ -24,7 +24,6 @@ export const wire = (hooks) => { page = hooks; };
 export function leave() {
   said.clear();
   openField = null;
-  closeLayer(el.confirmLayer);
 }
 
 /** What the redraw depends on. */
