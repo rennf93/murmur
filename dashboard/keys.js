@@ -1,5 +1,5 @@
 /* The keyboard shortcuts. */
-import { $, el, signedOut, typing } from './dom.js';
+import { $, el, focusedRow, rowThread, signedOut, typing } from './dom.js';
 import { redraw, state } from './state.js';
 import { closeLayer, layers, menuKeys, openKeys, openedPop, toast, trapTab } from './windows.js';
 import { listSeen, toggleInfo, toggleList } from './nav.js';
@@ -12,20 +12,21 @@ import { keysHeld } from './thread.js';
 import { openComposer } from './compose.js';
 import { openPalette } from './palette.js';
 import { openNext, walked } from './waiting.js';
-import { canPin, pinThread } from './pins.js';
+import { canPin, listed, pinThread } from './pins.js';
 
 const ANYWHERE = [KEY.compose, KEY.waiting, KEY.go, KEY.help, KEY.search];
 const ON_A_THREAD = [KEY.reply, KEY.approve, KEY.pin, KEY.done, KEY.resolve, KEY.archive, KEY.info];
 let gPending = false;
 let gTimer = null;
-const focusedRow = () => document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist-wrap [data-id]');
+/** The thread of the pinned message's row that has the focus: a key acts on it, never on the open one. */
+const onPinned = () => Number(focusedRow()?.dataset.pinThread) || null;
 function markOpenDone() {
   // The open thread is what the owner is reading; a focused row only counts when nothing is open.
   const f = focusedRow();
-  const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : null;
+  const id = onPinned() ?? (state.thread ? state.thread.id : f ? rowThread(f) : null);
   const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
   // Where the walk stands, its message alone.
-  const at = state.thread && walked();
+  const at = state.thread?.id === id && walked();
   const ids = ((ent && ent.messages) || []).map((m) => m.id).filter((m) => !at || m === at.id);
   if (ids.length) markDoneUi(ids); else toast(at ? 'This message no longer waits on you.' : 'Nothing waiting on you in this thread.', 'info');
 }
@@ -68,6 +69,8 @@ export function onKey(e) {
     if (to) { e.preventDefault(); goPlace(to); return; }
   }
   if (intoBox(e)) return;
+  // These answer in the open thread, which is not the one of that row.
+  if ((e.key === KEY.reply || e.key === KEY.approve) && onPinned()) return;
   // The keys that act on a thread belong to the chat page: elsewhere it is not on screen.
   // A conversation lent to another page takes the keys of one thread, not those of the list.
   if (where().page !== 'chat' && !ANYWHERE.includes(e.key) && !(viewShown() && ON_A_THREAD.includes(e.key))) return;
@@ -79,7 +82,11 @@ export function onKey(e) {
     case KEY.compose: e.preventDefault(); openComposer(); break;
     case KEY.done: markOpenDone(); break;
     case KEY.approve: e.preventDefault(); approveNewest(); break;
-    case KEY.pin: if (state.thread && canPin()) pinThread(state.thread); break;
+    case KEY.pin: {
+      const t = onPinned() ? listed(onPinned()) : state.thread;
+      if (t && canPin()) pinThread(t);
+      break;
+    }
     case KEY.pick: if (listSeen()) redraw('pick', e); break;
     case KEY.list: if (where().page === 'chat') toggleList(); break;
     case KEY.info: toggleInfo(); break;

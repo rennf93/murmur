@@ -574,6 +574,12 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['threads', 'filed_by', 'TEXT'],
   // The first message of its conversation.
   ['messages', 'root', 'INTEGER'],
+  // Told of a purpose, description or note: with which message (null: by a start or a view), and of the note 0 nothing,
+  // 1 its words, 2 that it was taken back.
+  ['about_seen', 'message_id', 'INTEGER'],
+  ['about_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
+  ['group_seen', 'message_id', 'INTEGER'],
+  ['group_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
   // The session whose one channel with the owner the thread is.
   ['threads', 'direct', 'TEXT'],
   // Opened without a topic.
@@ -867,6 +873,25 @@ function toMessageRow(r: MessageRecord): MessageRow {
   };
 }
 
+// Who had a pushed message of a thread since its purpose or note changed, under the first part of the chain.
+const FILL_ABOUT_SEEN_SQL =
+  'WITH RECURSIVE part(id, first) AS (SELECT id, id FROM threads WHERE continues IS NULL UNION ALL SELECT t.id, p.first FROM threads t JOIN part p ON t.continues = p.id) ' +
+  'INSERT INTO about_seen (handle, thread_id, at) SELECT d.recipient, p.first, MAX(t.about_at) FROM part p JOIN threads t ON t.id = p.id ' +
+  "JOIN messages m ON m.thread_id = t.id JOIN deliveries d ON d.message_id = m.id WHERE m.mode = 'push' AND m.created_at >= t.about_at AND d.state != 'queued' " +
+  'GROUP BY d.recipient, p.first ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at); ' +
+  'UPDATE about_seen SET note = 1 WHERE EXISTS (SELECT 1 FROM threads t WHERE t.id = about_seen.thread_id AND t.note IS NOT NULL)';
+
+// A note taken back is kept as '', so that who was told it can be told so. null: there never was one.
+const NEXT_NOTE_SQL = "CASE WHEN @value IS NULL AND note IS NOT NULL THEN '' ELSE @value END";
+
+// What a session was told of a purpose, description or note.
+export interface Told {
+  at: number;
+  message: number | null;
+  note: number;
+}
+export type ToldNote = 0 | 1 | 2;
+
 // The word index stores stems, so a half-typed word misses it ("deploym" finds no "deployment").
 // shortcut: reads every message (25 ms for 7,500), add a trigram index when that gets slow.
 const CONTAINS_SQL = (words: string[]): string =>
@@ -878,7 +903,7 @@ function about(r: ThreadRecord): ThreadAbout {
     ...(r.direct === null ? {} : { direct: r.direct }),
     ...(r.general === null ? {} : { general: true as const }),
     ...(r.purpose === null ? {} : { purpose: r.purpose }),
-    ...(r.note === null ? {} : { note: r.note }),
+    ...(r.note ? { note: r.note } : {}),
   };
 }
 
@@ -1180,6 +1205,8 @@ export class Store {
       }
       // Step 6 is the roots, the channels and the purposes above; 7 the pins, what groups are for and the files.
       if ((db.pragma('user_version', { simple: true }) as number) < 7) {
+        // Told used to be read from the deliveries too: recorded once, so nobody is told twice.
+        db.exec(FILL_ABOUT_SEEN_SQL);
         db.pragma('user_version = 7');
       }
       // Replies an older version left at delivered count as read. Idempotent.
@@ -1284,13 +1311,13 @@ export class Store {
       ).run(into, from);
       this.stmt('DELETE FROM told WHERE handle = ?').run(from);
       this.stmt(
-        'INSERT INTO about_seen (handle, thread_id, at) SELECT ?, thread_id, at FROM about_seen WHERE handle = ? ' +
-        'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
+        'INSERT INTO about_seen (handle, thread_id, at, message_id, note) SELECT ?, thread_id, at, message_id, note FROM about_seen WHERE handle = ? ' +
+        'ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at), note = MAX(note, excluded.note)',
       ).run(into, from);
       this.stmt('DELETE FROM about_seen WHERE handle = ?').run(from);
       this.stmt(
-        'INSERT INTO group_seen (group_name, handle, at) SELECT group_name, ?, at FROM group_seen WHERE handle = ? ' +
-        'ON CONFLICT (group_name, handle) DO UPDATE SET at = MAX(at, excluded.at)',
+        'INSERT INTO group_seen (group_name, handle, at, message_id, note) SELECT group_name, ?, at, message_id, note FROM group_seen WHERE handle = ? ' +
+        'ON CONFLICT (group_name, handle) DO UPDATE SET at = MAX(at, excluded.at), note = MAX(note, excluded.note)',
       ).run(into, from);
       this.stmt('DELETE FROM group_seen WHERE handle = ?').run(from);
       this.stmt('UPDATE files SET by = ? WHERE by = ?').run(into, from);
@@ -1558,38 +1585,35 @@ export class Store {
     this.stmt('DELETE FROM group_members WHERE group_name = ? AND handle = ?').run(group, handle);
   }
 
-  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; description?: string; note?: string; aboutAt?: number; members: string[] }[] {
+  listGroups(): { name: string; createdAt: number; threadId: number | null; starters?: 'owner'; description?: string; note?: string; aboutAt?: number; members: string[]; noteGone?: true }[] {
     const groups = this.stmt('SELECT name, created_at, thread_id, starters, description, note, about_at FROM groups ORDER BY name ASC').all() as GroupRecord[];
     const membersStmt = this.stmt(
       'SELECT handle FROM group_members WHERE group_name = ? ORDER BY added_at ASC, handle ASC',
     );
     return groups.map((g) => {
       const members = membersStmt.all(g.name) as HandleRecord[];
-      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), ...(g.description === null ? {} : { description: g.description }), ...(g.note === null ? {} : { note: g.note }), ...(g.about_at === null ? {} : { aboutAt: g.about_at }), members: members.map((m) => m.handle) };
+      return { name: g.name, createdAt: g.created_at, threadId: g.thread_id, ...(g.starters === null ? {} : { starters: g.starters }), ...(g.description === null ? {} : { description: g.description }), ...(g.note === null ? {} : g.note === '' ? { noteGone: true as const } : { note: g.note }), ...(g.about_at === null ? {} : { aboutAt: g.about_at }), members: members.map((m) => m.handle) };
     });
   }
 
   // null clears; a field left out stays. at: kept unless a value really changes.
   setGroupAbout(name: string, patch: { description?: string | null; note?: string | null }, at: number): void {
     for (const [field, value] of Object.entries(patch)) {
-      const column = field === 'note' ? 'note' : 'description';
-      this.stmt('UPDATE groups SET ' + column + ' = ?, about_at = ? WHERE name = ? AND ' + column + ' IS NOT ?').run(value, at, name, value);
+      const [column, next] = field === 'note' ? ['note', NEXT_NOTE_SQL] : ['description', '@value'];
+      this.stmt('UPDATE groups SET ' + column + ' = ' + next + ', about_at = @at WHERE name = @name AND ' + column + ' IS NOT (' + next + ')').run({ value, at, name });
     }
   }
 
-  // As knowsAbout: the start told it, or a message of the group delivered to the session as a member since, before beforeId.
-  knowsGroup(handle: string, group: string, at: number, beforeId: number): boolean {
-    const seen = this.stmt('SELECT at FROM group_seen WHERE group_name = ? AND handle = ?').get(group, handle) as { at: number } | undefined;
-    return (seen !== undefined && seen.at >= at) || this.stmt(
-      'SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? ' +
-      'JOIN group_members g ON g.group_name = ? AND g.handle = d.recipient ' +
-      "WHERE m.id < ? AND m.mode = 'push' AND m.created_at >= MAX(?, g.added_at) " +
-      'AND (m.thread_id IN (SELECT id FROM threads WHERE group_name = g.group_name) OR EXISTS (SELECT 1 FROM json_each(m.groups_json) WHERE value = g.group_name)) LIMIT 1',
-    ).get(handle, group, beforeId, at) !== undefined;
+  knowsGroup(handle: string, group: string): Told | undefined {
+    return this.stmt('SELECT at, message_id AS message, note FROM group_seen WHERE group_name = ? AND handle = ?').get(group, handle) as Told | undefined;
   }
 
-  sawGroup(handle: string, group: string, at: number): void {
-    this.stmt('INSERT OR REPLACE INTO group_seen (group_name, handle, at) VALUES (?, ?, ?)').run(group, handle, at);
+  // note 0 says nothing of the note: what was told of it stays.
+  sawGroup(handle: string, group: string, at: number, message: number | null = null, note: ToldNote = 0): void {
+    this.stmt(
+      'INSERT INTO group_seen (group_name, handle, at, message_id, note) VALUES (?, ?, ?, ?, ?) ON CONFLICT (group_name, handle) DO UPDATE SET ' +
+      'at = excluded.at, message_id = excluded.message_id, note = CASE WHEN excluded.note = 0 THEN note ELSE excluded.note END',
+    ).run(group, handle, at, message, note);
   }
 
   setStarters(group: string, starters: 'owner' | null): void {
@@ -1700,8 +1724,9 @@ export class Store {
 
   // Purpose and note of every part; null clears. at: when either last changed.
   setAbout(threadId: number, patch: { purpose?: string | null; note?: string | null }, at: number): void {
-    for (const [column, value] of Object.entries(patch)) {
-      this.stmt('UPDATE threads SET ' + (column === 'note' ? 'note' : 'purpose') + ' = ?, about_at = ? WHERE id IN ' + PARTS_SQL).run(value, at, threadId);
+    for (const [field, value] of Object.entries(patch)) {
+      const [column, next] = field === 'note' ? ['note', NEXT_NOTE_SQL] : ['purpose', '@value'];
+      this.stmt('UPDATE threads SET ' + column + ' = ' + next + ', about_at = @at WHERE id IN ' + PARTS_SQL).run(threadId, { value, at });
     }
   }
 
@@ -1709,22 +1734,20 @@ export class Store {
     return (this.stmt('SELECT about_at AS n FROM threads WHERE id = ?').get(threadId) as { n: number | null }).n;
   }
 
-  // Whether the session has the change of purpose or note of at: an answer or a view showed it, or a message delivered
-  // to it since, before beforeId, carried it.
-  // shortcut: a message read through a wait or the inbox counts as carrying it, though it shows none; keep a mark for
-  // each delivery if a session is seen to miss one.
-  knowsAbout(handle: string, threadId: number, at: number, beforeId: number): boolean {
-    const seen = this.stmt('SELECT at FROM about_seen WHERE handle = ? AND thread_id = ' + FIRST_PART_SQL).get(handle, threadId) as { at: number } | undefined;
-    return (seen !== undefined && seen.at >= at) || this.stmt(
-      'SELECT 1 FROM messages m JOIN deliveries d ON d.message_id = m.id AND d.recipient = ? ' +
-      "WHERE m.thread_id IN " + PARTS_SQL + " AND m.id < ? AND m.mode = 'push' AND m.created_at >= ? LIMIT 1",
-    ).get(handle, threadId, beforeId, at) !== undefined;
+  noteTakenBack(threadId: number): boolean {
+    return this.stmt("SELECT 1 FROM threads WHERE id = ? AND note = ''").get(threadId) !== undefined;
   }
 
-  sawAbout(handle: string, threadId: number, at: number): void {
+  knowsAbout(handle: string, threadId: number): Told | undefined {
+    return this.stmt('SELECT at, message_id AS message, note FROM about_seen WHERE handle = ? AND thread_id = ' + FIRST_PART_SQL).get(handle, threadId) as Told | undefined;
+  }
+
+  // As sawGroup.
+  sawAbout(handle: string, threadId: number, at: number, message: number | null = null, note: ToldNote = 0): void {
     this.stmt(
-      'INSERT INTO about_seen (handle, thread_id, at) VALUES (?, ' + FIRST_PART_SQL + ', ?) ON CONFLICT (handle, thread_id) DO UPDATE SET at = MAX(at, excluded.at)',
-    ).run(handle, threadId, at);
+      'INSERT INTO about_seen (handle, thread_id, at, message_id, note) VALUES (?, ' + FIRST_PART_SQL + ', ?, ?, ?) ON CONFLICT (handle, thread_id) DO UPDATE SET ' +
+      'at = MAX(at, excluded.at), message_id = excluded.message_id, note = CASE WHEN excluded.note = 0 THEN note ELSE excluded.note END',
+    ).run(handle, threadId, at, message, note);
   }
 
   addFile(file: Omit<StoredFile, 'id'>, at: number): number {

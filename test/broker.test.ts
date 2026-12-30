@@ -2043,7 +2043,9 @@ describe('what a group is for', () => {
     expect(await start()).toBe('murmur: you are bob, in @crew (ship [the] [app]). Write to a group by that name. [note from ' + boss + ' to @crew: tests first (soon)]');
     await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
     await about(owner, { note: null });
-    expect(await start()).toBe('murmur: you are bob, in @crew (ship [the] [app]; only ' + boss + ' starts threads there). Write to a group by that name.');
+    const rest = 'murmur: you are bob, in @crew (ship [the] [app]; only ' + boss + ' starts threads there). Write to a group by that name.';
+    expect(await start()).toBe(rest + ' [note from ' + boss + ' to @crew: taken back]');
+    expect(await start()).toBe(rest);
     await req(owner.client, { type: 'groups', action: 'starters', name: 'crew', starters: 'all' });
     expect(await about(owner, { description: null })).toEqual([{ name: 'crew', members: ['alpha', 'bob'], createdAt: expect.any(Number), threadId: null }]);
     expect(await start()).toBe(bare);
@@ -2052,8 +2054,12 @@ describe('what a group is for', () => {
   it('comes once with the next pushed message of the group, to members alone', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     const { stack, owner, boss, start } = await crew();
-    const text = (messageId: number, to: string): string =>
-      stack.core.rendered(stack.store.messageById(messageId)!, to, stack.store.getDeliveries(messageId).map((d) => d.recipient)).text;
+    // Drawn and gone to its session.
+    const text = (messageId: number, to: string): string => {
+      const drawn = stack.core.rendered(stack.store.messageById(messageId)!, to, stack.store.getDeliveries(messageId).map((d) => d.recipient)).text;
+      stack.core.told(messageId, to);
+      return drawn;
+    };
     const send = async (body: string, mode = 'push', to = ['crew', 'carol']): Promise<number> => {
       vi.setSystemTime(Date.now() + 1000);
       return (await req<SendResult>(owner.client, { type: 'send', threadId: null, to, body, mode, newThread: true })).messageId;
@@ -2064,7 +2070,7 @@ describe('what a group is for', () => {
     };
     const before = await send('before');
     await change({ description: 'ship [it]', note: 'tests\nfirst' });
-    const head = ' [@crew: ship (it)] [note from ' + boss + ' to @crew: tests first]';
+    const head = ' [@crew, from ' + boss + ': ship (it)] [note from ' + boss + ' to @crew: tests first]';
     expect(text(before, 'alpha')).not.toContain('[@crew');
     expect(text(await send('card', 'notify'), 'alpha')).not.toContain('[@crew');
     const first = await send('one');
@@ -2085,13 +2091,18 @@ describe('what a group is for', () => {
     await change({ description: null });
     expect(text(await send('six'), 'bob')).toContain(' [note from ' + boss + ' to @crew: new]');
     await change({ description: 'only this', note: null });
-    expect(text(await send('seven'), 'bob')).toContain(' [@crew: only this]');
+    expect(text(await send('seven'), 'bob')).toContain(' [@crew, from ' + boss + ': only this] [note from ' + boss + ' to @crew: taken back]');
+    // A description taken back is told to nobody, and who joins later hears what stands.
+    await change({ description: null, note: 'late' });
+    expect(text(await send('eight'), 'bob')).not.toContain('[@crew');
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['carol'] });
+    expect(text(await send('nine'), 'carol')).toContain('[note from ' + boss + ' to @crew: late]');
     // A message in one of the group's own threads is its message too, sent to it or not.
     const own = await send('own thread', 'push', ['crew']);
-    await change({ description: 'again' });
+    await change({ description: 'again', note: null });
     vi.setSystemTime(Date.now() + 1000);
     const inside = await req<SendResult>(owner.client, { type: 'send', threadId: stack.store.messageById(own)!.threadId, to: ['alpha'], body: 'inside' });
-    expect(text(inside.messageId, 'alpha')).toContain(' [@crew: again]');
+    expect(text(inside.messageId, 'alpha')).toContain(' [@crew, from ' + boss + ': again]');
   });
 
   it.each([
@@ -2103,6 +2114,51 @@ describe('what a group is for', () => {
   ])('refuses %j', async (extra, message) => {
     const { owner } = await crew();
     await expect(about(owner, extra)).rejects.toMatchObject({ code: 'bad_request', message });
+  });
+
+  it.each(['description', 'note'])('keeps a group with a %s from being deleted by a session', async (field) => {
+    const { stack, owner } = await crew();
+    const dave = await connectPeer(stack, { handle: 'dave' });
+    const drop = (who: Peer): Promise<GroupsResult[]> => req(who.client, { type: 'groups', action: 'delete', name: '@crew' });
+    await about(owner, { [field]: 'x' });
+    await expect(drop(dave)).rejects.toMatchObject({ code: 'bad_request', message: 'only the owner deletes a group that has a description or a note' });
+    await about(owner, { [field]: null });
+    await expect(drop(dave)).resolves.toEqual([]);
+  });
+
+  it('counts a note as told when the hook hands its message out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    const { stack, owner } = await crew();
+    await about(owner, { note: 'n' });
+    const hands = async (body: string): Promise<string[]> => {
+      vi.setSystemTime(Date.now() + 1000);
+      await req(owner.client, { type: 'send', threadId: null, to: ['crew'], body, newThread: true });
+      return stack.core.pendingPush('bob', 10).texts;
+    };
+    expect((await hands('one')).join()).toContain('to @crew: n]');
+    expect((await hands('two')).join()).not.toContain('to @crew: n]');
+  });
+
+  it('counts it as told when it goes out to a listening session', async () => {
+    const { stack, owner } = await crew();
+    const eve = await connectPeer(stack);
+    await req(eve.client, { type: 'register', handle: 'eve', clientKind: 'adapter', listen: true });
+    await req(owner.client, { type: 'groups', action: 'add', name: 'crew', members: ['eve'] });
+    await about(owner, { note: 'n' });
+    await req(owner.client, { type: 'send', threadId: null, to: ['crew'], body: 'one', newThread: true });
+    await vi.waitFor(() => expect(pushesOf(eve)).toHaveLength(1));
+    expect(pushesOf(eve)[0]!.payload.text).toContain('to @crew: n]');
+    expect(stack.store.knowsGroup('eve', 'crew')).toMatchObject({ note: 1 });
+  });
+
+  it.each<[string, number | undefined]>([['mcp', 1], ['cli', undefined]])('counts a read of the thread as told over %s', async (clientKind, note) => {
+    const { stack, owner } = await crew();
+    const { threadId } = await req<SendResult>(owner.client, { type: 'send', threadId: null, to: ['bob'], body: 'one', topic: 'ports' });
+    await req(owner.client, { type: 'thread-update', threadId, note: 'n' });
+    const reader = await connectPeer(stack);
+    await req(reader.client, { type: 'register', handle: 'eve', clientKind });
+    await req(reader.client, { type: 'thread', threadId, sinceSeq: null, full: true });
+    expect(stack.store.knowsAbout('eve', threadId)?.note).toBe(note);
   });
 
   it('is the owner\'s to set', async () => {

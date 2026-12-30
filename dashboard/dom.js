@@ -171,3 +171,7 @@ export function autogrow(ta, max = px(320)) {
   ta.style.height = next + 'px';
   ta.style.overflowY = ta.scrollHeight + 2 > max ? 'auto' : 'hidden';
 }
+/** The list row that has the focus, or the bar over it. */
+export const focusedRow = () => document.activeElement?.closest?.('#threadlist-wrap [data-id], #threadlist-wrap [data-pin-thread]') ?? null;
+/** Its thread. A pinned message's row is no thread row: it carries its thread apart. */
+export const rowThread = (row) => Number(row.dataset.pinThread || row.dataset.id);

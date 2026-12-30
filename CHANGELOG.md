@@ -30,6 +30,7 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 - The details of a thread cut long lines at the edge without a sign.
 - The line under **Who starts threads** follows the choice.
 - A group's page no longer jumps back to its tabs every few seconds while you read further down.
+- A thread's note that you take back is told once to the sessions that were told it. A session counts as told only once the text reached it, so a note is no longer missed when a message was read some other way first. Signs in a purpose or note are no longer changed into other ones.
 
 ## [0.19.0] - 2026-12-29
 

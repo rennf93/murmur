@@ -1,5 +1,5 @@
 /* The chat list's selection and its floating "Mark done". */
-import { $, el, h, icon, px } from './dom.js';
+import { $, el, focusedRow, h, icon, px, rowThread } from './dom.js';
 import { onRedraw, state } from './state.js';
 import { fmtN } from './format.js';
 import { KEY, withKey } from './keymap.js';
@@ -71,7 +71,7 @@ export function renderBulk() {
 /* One floating bar per list, parked over the hovered or focused row: "Mark done" where something waits, and the pin. It sits outside
    the listbox so options stay free of nested controls; Tab from a focused row lands on it. */
 export function showRowAct(row) {
-  const { pin } = row.dataset;
+  const { pin, pinThread } = row.dataset;
   const id = Number(row.dataset.id);
   const waits = state.view === 'waiting' && !pin && !!state.inbox?.threads.some((t) => t.threadId === id);
   if (state.picked.size || !(waits || canPin())) { hideRowAct(true); return; }
@@ -82,7 +82,7 @@ export function showRowAct(row) {
   el.rowPin.hidden = !canPin();
   if (pin) paintPin(el.rowPin, 'message m' + pin, messagePinned(Number(pin)));
   else paintPin(el.rowPin, 'thread t' + id, threadPinned(listed(id)));
-  Object.assign(el.rowAct.dataset, { id: row.dataset.id || '', pin: pin || '' });
+  Object.assign(el.rowAct.dataset, { id: row.dataset.id || '', pin: pin || '', pinThread: pinThread || '' });
   el.rowAct.style.top = row.offsetTop + px(8) + 'px';
   el.rowAct.hidden = false;
   row.style.setProperty('--act', el.rowAct.offsetWidth + 'px');
@@ -103,8 +103,8 @@ export function hideRowAct(now, force) {
   if (now) go(); else rowActTimer = setTimeout(go, 120);
 }
 function pickFocused(e) {
-  const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist-wrap [data-id]');
-  const id = f ? Number(f.dataset.id) : state.sel;
+  const f = focusedRow();
+  const id = f ? rowThread(f) : state.sel;
   if (id != null) { e.preventDefault(); togglePick(id, false); }
 }
 onRedraw('pick', pickFocused);

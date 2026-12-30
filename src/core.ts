@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { thisMachine } from './machine.js';
 import { isAlive, liveTable } from './proc.js';
 import type { ProcTable } from './proc.js';
-import { Store, groupForStarter, groupOfMembers, type SearchFilters, type ThreadFilters } from './store.js';
+import { Store, groupForStarter, groupOfMembers, type SearchFilters, type ThreadFilters, type Told, type ToldNote } from './store.js';
 import type { DeliveryRow, MessageRow, PeerRow, SessionRow, ThreadMeta } from './store.js';
 import {
   DUP_WINDOW_MS,
@@ -322,14 +322,36 @@ const NOTE_MAX = 500;
 
 // A purpose is one line; a note may have line breaks.
 function checkAbout(what: 'purpose' | 'note' | 'description', text: string, max: number): void {
-  const bad = what === 'note' ? /[\u0000-\u0009\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+  const bad = what === 'note' ? /[\u0000-\u0008\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
   if (text.trim() === '' || text.length > max || bad.test(text)) {
     throw new MurmurError('bad_request', what + ' must be 1 to ' + String(max) + ' characters' + (what === 'note' ? '' : ' without control characters'));
   }
 }
 
-// A note on one line that can neither close its mark nor open another.
-const noteLine = (note: string): string => note.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')').replace(/\s*\n\s*/g, ' ');
+// Brackets and what looks like them, and what each gives way to: in words that stand in parentheses, the parentheses.
+const SQUARE: Array<[RegExp, string]> = [[/[[\uFE47\uFF3B]/g, '('], [/[\]\uFE48\uFF3D]/g, ')']];
+const ROUND: Array<[RegExp, string]> = [[/[(\u207D\u208D\uFE35\uFE59\uFF08]/g, '['], [/[)\u207E\u208E\uFE36\uFE5A\uFF09]/g, ']']];
+
+// What was written, on one line that can neither close its mark nor open another. Nothing else of it is changed.
+const marked = (text: string, pairs = SQUARE): string =>
+  pairs.reduce((t, [from, to]) => t.replace(from, to), text).replace(/\s*\n\s*/g, ' ').replaceAll('\t', ' ');
+
+// What of a change is still to be said to a session: the words once, and again where the same message is drawn again.
+// A note taken back ('') is owed to who was told the note, until that was said.
+function toSay(seen: Told | undefined, at: number, messageId: number | null, note: string | undefined): { words: boolean; note: string | undefined; told: ToldNote } {
+  const again = seen !== undefined && messageId !== null && seen.message === messageId;
+  const words = seen === undefined || seen.at < at || again;
+  if (note === '' && (seen?.note === 1 || (again && seen.note === 2))) {
+    return { words, note: 'taken back', told: 2 };
+  }
+  return words && note ? { words, note: marked(note), told: 1 } : { words, note: undefined, told: 0 };
+}
+
+// What goes under a message's head, and the record of it once that message left.
+interface Said {
+  text: string;
+  record: () => void;
+}
 
 // A topic is the name of a thread: the same rules, with its spacing tidied.
 function topicName(topic: string, threadId: number | null): string {
@@ -1137,6 +1159,10 @@ export class MurmurCore {
     return this.store.listGroups().some((g) => g.name === stripGroupPrefix(name) && g.starters === 'owner');
   }
 
+  hasAbout(name: string | undefined): boolean {
+    return name !== undefined && this.store.listGroups().some((g) => g.name === stripGroupPrefix(name) && (g.description !== undefined || g.note !== undefined));
+  }
+
   private checkStarts(sender: string, groups: Array<string | null>): void {
     const group = groups.find((g) => this.onlyOwnerStarts(sender, g));
     if (group === undefined) {
@@ -1275,56 +1301,81 @@ export class MurmurCore {
     const shell = !this.hasTools(recipient);
     const added = this.wasAdded(row, recipient);
     const { to, group } = this.addressed(row, message.groups, recipients);
-    const text = renderDelivery(message, row.deliveredBody + this.fileLines(row.id, this.away(recipient)), to, shell, added, group, recipients.length > 1, this.groupsOn(row, recipient) + this.aboutOn(row, recipient) + this.handoffOn(row, recipient));
+    const text = renderDelivery(message, row.deliveredBody + this.fileLines(row.id, this.away(recipient)), to, shell, added, group, recipients.length > 1, [...this.groupsOn(row, recipient), ...this.aboutOn(row, recipient)].map((said) => said.text).join('') + this.handoffOn(row, recipient));
     return { message, footer: replyFooter(message, shell, added), text };
   }
 
   // A group's description and note on the first of its messages that reaches a member after either changed. Cards carry none.
-  private groupsOn(row: MessageRow, recipient: string): string {
+  private groupsOn(row: MessageRow, recipient: string): Said[] {
     if (row.mode !== 'push' || this.store.getPeer(recipient)?.isOwner === true) {
-      return '';
+      return [];
     }
     const sentTo = row.groupsJson === null ? [] : JSON.parse(row.groupsJson) as string[];
     return this.store.listGroups()
       .filter((g) => g.aboutAt !== undefined && row.createdAt >= g.aboutAt && g.members.includes(recipient) &&
-        (sentTo.includes(g.name) || this.store.threadHasGroup(row.threadId, g.name)) && !this.store.knowsGroup(recipient, g.name, g.aboutAt, row.id))
-      .map(({ name, description, note }) => (description === undefined ? '' : ' [@' + name + ': ' + description.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')') + ']') +
-        (note === undefined ? '' : this.groupNote(name, note)))
-      .join('');
+        (sentTo.includes(g.name) || this.store.threadHasGroup(row.threadId, g.name)))
+      .flatMap(({ name, description, note, noteGone, aboutAt }) => {
+        const say = toSay(this.store.knowsGroup(recipient, name), aboutAt!, row.id, noteGone === true ? '' : note);
+        const text = (say.words && description !== undefined ? ' [@' + name + ', from ' + this.ownerName() + ': ' + marked(description) + ']' : '') +
+          (say.note === undefined ? '' : this.groupNote(name, say.note));
+        return text === '' ? [] : [{ text, record: () => this.store.sawGroup(recipient, name, aboutAt!, row.id, say.told) }];
+      });
+  }
+
+  private ownerName(): string {
+    return String(this.store.listPeers().find((p) => p.isOwner)?.handle);
   }
 
   private groupNote(group: string, note: string): string {
-    return ' [note from ' + String(this.store.listPeers().find((p) => p.isOwner)?.handle) + ' to @' + group + ': ' + noteLine(note) + ']';
+    return ' [note from ' + this.ownerName() + ' to @' + group + ': ' + note + ']';
   }
 
   // What a session hears of its groups at its start: each name with what it is for, then the notes. Counts as seen.
   groupsAtStart(handle: string): { named: string[]; notes: string } {
-    const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
+    const owner = this.ownerName();
     const answerOnly = this.answerOnly(handle);
     const mine = this.groupsOf(handle);
     const named: string[] = [];
     let notes = '';
-    for (const { name, description, note, aboutAt } of this.store.listGroups().filter((g) => mine.includes(g.name))) {
+    for (const { name, description, note, noteGone, aboutAt } of this.store.listGroups().filter((g) => mine.includes(g.name))) {
       const why = [
-        ...(description === undefined ? [] : [description.normalize('NFKC').replaceAll('(', '[').replaceAll(')', ']')]),
-        ...(answerOnly.includes(name) ? ['only ' + String(owner) + ' starts threads there'] : []),
+        ...(description === undefined ? [] : [marked(description, ROUND)]),
+        ...(answerOnly.includes(name) ? ['only ' + owner + ' starts threads there'] : []),
       ];
       named.push('@' + name + (why.length === 0 ? '' : ' (' + why.join('; ') + ')'));
-      notes += note === undefined ? '' : this.groupNote(name, note);
       if (aboutAt !== undefined) {
-        this.store.sawGroup(handle, name, aboutAt);
+        // A start says everything, whatever was said before.
+        const say = toSay(this.store.knowsGroup(handle, name), Infinity, null, noteGone === true ? '' : note);
+        notes += say.note === undefined ? '' : this.groupNote(name, say.note);
+        this.store.sawGroup(handle, name, aboutAt, null, say.told);
       }
     }
     return { named, notes };
   }
 
   // The thread's purpose and note on the first message that reaches a session after either changed. Cards carry none.
-  private aboutOn(row: MessageRow, recipient: string): string {
+  private aboutOn(row: MessageRow, recipient: string): Said[] {
     const at = this.store.aboutAt(row.threadId);
     if (at === null || row.mode !== 'push' || row.createdAt < at || this.store.getPeer(recipient)?.isOwner === true) {
-      return '';
+      return [];
     }
-    return this.store.knowsAbout(recipient, row.threadId, at, row.id) ? '' : this.aboutLine(row.threadId);
+    return this.aboutLine(recipient, row.threadId, at, row.id);
+  }
+
+  // A message's text left for this session: what of purposes and notes it carried counts as told.
+  told(messageId: number, recipient: string): void {
+    const row = this.store.messageById(messageId) as MessageRow;
+    for (const said of [...this.groupsOn(row, recipient), ...this.aboutOn(row, recipient)]) {
+      said.record();
+    }
+  }
+
+  // A view shows what the thread is for. A take-back it cannot show, so that stays owed.
+  readAbout(handle: string, view: Pick<ThreadResult, 'threadId' | 'purpose' | 'note'>): void {
+    const at = this.store.aboutAt(view.threadId);
+    if (at !== null && (view.purpose !== undefined || view.note !== undefined) && this.store.getPeer(handle)?.isOwner !== true) {
+      this.store.sawAbout(handle, view.threadId, at, null, view.note === undefined ? 0 : 1);
+    }
   }
 
   // The handoff of the full thread before, under the head of the first message a session is delivered from the next part.
@@ -1364,28 +1415,25 @@ export class MurmurCore {
     return { handoff: text };
   }
 
-  private aboutLine(threadId: number): string {
+  private aboutLine(reader: string, threadId: number, at: number, messageId: number): Said[] {
     const { purpose, note } = this.store.threadMeta(threadId) as ThreadMeta;
-    const owner = this.store.listPeers().find((p) => p.isOwner)?.handle;
-    return [
-      // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's, in wide brackets neither.
-      ...(purpose === undefined ? [] : ['[thread: ' + purpose.normalize('NFKC').replaceAll('[', '(').replaceAll(']', ')') + ']']),
-      ...(note === undefined ? [] : ['[note from ' + String(owner) + ': ' + note.replace(/\s*\n\s*/g, ' ') + ']']),
-    ].map((part) => ' ' + part).join('');
+    const say = toSay(this.store.knowsAbout(reader, threadId), at, messageId, this.store.noteTakenBack(threadId) ? '' : note);
+    // A session wrote the purpose: it can neither close its mark nor open one that reads as the owner's, in wide brackets neither.
+    const text = (say.words && purpose !== undefined ? ' [thread: ' + marked(purpose) + ']' : '') +
+      (say.note === undefined ? '' : ' [note from ' + this.ownerName() + ': ' + say.note + ']');
+    return text === '' ? [] : [{ text, record: () => this.store.sawAbout(reader, threadId, at, messageId, say.told) }];
   }
 
   // The same as a note of the answer to the session's own send or reply there, messageId.
   private aboutNote(sender: string, threadId: number, messageId: number): string[] {
     const at = this.store.aboutAt(threadId);
-    if (at === null || this.store.getPeer(sender)?.isOwner === true || this.store.knowsAbout(sender, threadId, at, messageId)) {
+    if (at === null || this.store.getPeer(sender)?.isOwner === true) {
       return [];
     }
-    const line = this.aboutLine(threadId).trim();
-    if (line === '') {
-      return [];
-    }
-    this.store.sawAbout(sender, threadId, at);
-    return [line];
+    return this.aboutLine(sender, threadId, at, messageId).map((said) => {
+      said.record();
+      return said.text.trim();
+    });
   }
 
   // Groups by name, so that readers learn it, then the sessions in none of them; last the thread's own group unless named.
@@ -3145,6 +3193,7 @@ export class MurmurCore {
         break;
       }
       room -= text.length;
+      this.told(row.id, handle);
       this.store.markDelivered(row.id, handle, ts);
       this.events.onStateChange({ threadId: row.threadId, recipient: handle, from: 'queued', to: 'delivered' });
       messages.push(message);
@@ -3220,10 +3269,6 @@ export class MurmurCore {
   sawThread(handle: string, threadId: number, seq: number): void {
     if (this.store.getPeer(handle)?.isOwner !== true) {
       this.store.sawThread(handle, threadId, seq);
-      const at = this.store.aboutAt(threadId);
-      if (at !== null) {
-        this.store.sawAbout(handle, threadId, at);
-      }
     }
   }
 

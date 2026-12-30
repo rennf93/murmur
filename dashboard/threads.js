@@ -8,7 +8,7 @@ import { announce, openMenu, openedPop, toast } from './windows.js';
 import { mqNarrow, showList } from './nav.js';
 import { chat, search, thread, visit, where, withAsked } from './links.js';
 import { chatTo, keepChat, openThread } from './jump.js';
-import { groupItem, plusBtn, stack } from './people.js';
+import { groupItem, groupTip, plusBtn, stack } from './people.js';
 import {
   addOlder, clearFilters, filterQS, listError, listQS, loadThreads, PAGE, refilter, reloadAll, setFilter, setPeopleTab, setPersonFilter, setViewName,
   toggleKind,
@@ -76,7 +76,8 @@ function rowEl(r, tabbable, idx) {
       r.hit ? h('div', { class: 'row-prev hit' }, h('span', { text: nameOf(r.hit.sender) }), h('span', null, marked(r.hit.snippet)))
         : h('div', { class: 'row-prev', text: r.preview }),
       r.direct ? h('span', { class: 'badge', tip: 'Only you and this session' }, icon('message', 'xs'), 'Direct')
-        : team ? h('span', { class: 'badge grp', tip: listed[0].says, text: '@' + team }) : null),
+        : team ? h('span', { class: 'badge grp', tip: groupTip(team, listed[0].says), text: '@' + team,
+          onpointerenter: (e) => { e.currentTarget.dataset.tip = groupTip(team, listed[0].says); } }) : null),
     h('div', { class: 'row-bot' }, stack(r.participants, 3, true),
       h('span', { class: 'num count-l', tip: COUNT_SAYS }, icon('message', 'xs'), fmtN(r.count),
         h('span', { class: 'count-w', text: r.count === 1 ? ' message' : ' messages' })),
@@ -95,7 +96,7 @@ function messageRow(r, tabbable) {
   const { message: m } = r;
   const where = r.direct ? channelName(r.direct) : subjectParts(r.name, r.subject).text;
   return h('a', { href: listAddress(thread(m.threadId, m.id)), draggable: 'false', class: 'row row-msg', role: 'option', 'aria-selected': 'false',
-    tabindex: tabbable ? '0' : '-1', 'data-pin': m.id, onmouseenter: overRow, onfocus: overRow },
+    tabindex: tabbable ? '0' : '-1', 'data-pin': m.id, 'data-pin-thread': r.id, onmouseenter: overRow, onfocus: overRow },
   h('div', { class: 'row-top' }, h('span', { class: 'row-subject', text: m.firstLine || '(no text)' }), timeEl(m.createdAt, 'row-time')),
   h('div', { class: 'row-mid' }, h('div', { class: 'row-prev', text: nameOf(m.sender) + ' in ' + where })));
 }

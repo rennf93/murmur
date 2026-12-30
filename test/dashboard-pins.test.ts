@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type Fake, fakeBrowser } from './fixtures/dom.js';
+import { type Fake, fakeBrowser, page } from './fixtures/dom.js';
 
 // What is pinned, and the one button that changes it.
 interface Pins {
@@ -84,5 +84,56 @@ describe('a press on a pin', () => {
     expect(p.sent).toEqual([{ threadId: 9, on: true }, { threadId: 9, on: false }]);
     expect(p.said()).toEqual(['Pinned on top of the thread list', 'too many pins']);
     expect(p.threadPinned({ id: 9 })).toBe(true);
+  });
+});
+
+describe('a key on the row of a pinned message', () => {
+  /** Chat with thread 3 open and the focus on the pinned message's row, which stands for thread 9. */
+  async function chat(pinnedState: string) {
+    const body = fakeBrowser();
+    const load = async <T>(name: string): Promise<T> => await import(new URL('../dashboard/' + name, import.meta.url).href) as T;
+    const { el } = await load<{ el: Record<string, unknown> }>('dom.js');
+    for (const id of ['view', 'toasts', 'live']) body.append((el[id] = document.createElement('div')) as unknown as Fake);
+    Object.assign(el, { signin: { hidden: true } });
+    Object.assign(location, { pathname: '/chat' });
+    const row = document.createElement('a') as unknown as Fake;
+    Object.assign(row.dataset, { pin: '90', pinThread: '9' });
+    row.closest = () => row;
+    body.append(row);
+    page.activeElement = row;
+    vi.doMock('../dashboard/nav.js', () => ({ listSeen: () => true, toggleInfo: () => {}, toggleList: () => {} }));
+    const acted: string[] = [];
+    vi.doMock('../dashboard/cards.js', () => ({ replyToLast: () => acted.push('reply'), approveNewest: () => acted.push('approve') }));
+    for (const name of ['thread', 'compose', 'palette', 'jump', 'waiting']) {
+      vi.doMock('../dashboard/' + name + '.js', () => ({ keysHeld: false, walked: () => null, viewShown: () => false, PLACES: [] }));
+    }
+    const sent: Array<[string, object]> = [];
+    vi.stubGlobal('fetch', async (url: string, o?: { body?: string }) => {
+      if (o?.body) sent.push([url, JSON.parse(o.body) as object]);
+      return { ok: true, status: 200, json: async () => ({ pins: [] }) };
+    });
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    Object.assign(state, { thread: { id: 3, state: 'open' }, pins: [{ at: 1, threadId: 9, thread: { threadId: 9, state: pinnedState } }] });
+    const { onKey } = await load<{ onKey: (e: object) => void }>('keys.js');
+    const press = (key: string): void => onKey({ key, target: { tagName: 'BODY' }, preventDefault: () => {} });
+    return { press, sent, acted };
+  }
+  afterEach(() => { for (const name of ['nav', 'cards', 'thread', 'compose', 'palette', 'jump', 'waiting']) vi.doUnmock('../dashboard/' + name + '.js'); });
+
+  it.each<[string, string, string, object]>([
+    ['E', 'archives', '/api/thread-update', { threadId: 9, archived: true }],
+    ['R', 'reopens what only the pin says is resolved', '/api/thread-update', { threadId: 9, state: 'open' }],
+    ['p', 'unpins', '/api/pin', { threadId: 9, on: false }],
+  ])('%s %s that thread, never the open one', async (key, _what, url, body) => {
+    const c = await chat('resolved');
+    c.press(key);
+    await vi.waitFor(() => expect(c.sent.length).toBeGreaterThan(0), { interval: 1 });
+    expect(c.sent[0]).toEqual([expect.stringContaining(url.slice(1)), expect.objectContaining(body)]);
+  });
+
+  it.each(['r', 'a'])('%s does nothing, for it would answer in the open one', async (key) => {
+    const c = await chat('open');
+    c.press(key);
+    expect([c.acted, c.sent]).toEqual([[], []]);
   });
 });

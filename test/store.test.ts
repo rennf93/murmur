@@ -1344,6 +1344,25 @@ describe('what a group is for', () => {
     expect(store.fileById(id)!.by).toBe('alpha');
   });
 
+  it('upgrades who was told a thread\'s note from the deliveries, so nobody is told twice', () => {
+    store.upsertPeer('ann', null, null, false, 1);
+    const first = store.createThread('ann', 1);
+    const next = store.createThread('ann', 2, { threadId: first, name: 'x' });
+    store.setAbout(first, { note: 'n' }, 5);
+    for (const [threadId, to, createdAt] of [[first, 'before', 4], [next, 'had', 6], [next, 'waits', 6]] as const) {
+      store.addDeliveries(appendMessage(threadId, { sender: 'ann', createdAt }).id, [to], createdAt);
+    }
+    store.close();
+    const old = new Database(dbPath);
+    old.exec("UPDATE deliveries SET state = 'delivered' WHERE recipient <> 'waits'; ALTER TABLE about_seen DROP COLUMN message_id; ALTER TABLE about_seen DROP COLUMN note; " +
+      "INSERT INTO about_seen (handle, thread_id, at) VALUES ('viewer', " + String(first) + ', 5); PRAGMA user_version = 6');
+    old.close();
+    store = Store.open(dbPath);
+    expect(['before', 'had', 'waits', 'viewer'].map((h) => store.knowsAbout(h, next))).toEqual([
+      undefined, { at: 5, message: null, note: 1 }, undefined, { at: 5, message: null, note: 1 },
+    ]);
+  });
+
   it('keeps all of it over a rename of the group and drops all of it with the group', () => {
     setUp();
     store.renameGroup('crew', 'team');

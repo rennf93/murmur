@@ -5318,7 +5318,14 @@ describe('a session asking its user in its channel', () => {
 describe('what a thread is for', () => {
   let send: ReturnType<typeof crew>;
   beforeEach(() => { send = crew(); });
-  const text = (messageId: number, to: string): string => core.rendered(store.messageById(messageId)!, to, [to]).text.split('\n')[0]!;
+  const drawn = (messageId: number, to: string): string => core.rendered(store.messageById(messageId)!, to, [to]).text.split('\n')[0]!;
+  // Drawn and gone to its session.
+  const text = (messageId: number, to: string): string => {
+    const line = drawn(messageId, to);
+    core.told(messageId, to);
+    return line;
+  };
+  const read = (handle: string, threadId: number): void => { core.readAbout(handle, core.threadView(threadId, null)); };
   const topic = (): number => send('ann', ['ben'], { topic: 'releases', purpose: 'what ships next' }).threadId;
   const note = (threadId: number, words: string | null): void => { advance(1000); core.updateThread('boss', { threadId, note: words }); advance(1000); };
 
@@ -5342,7 +5349,44 @@ describe('what a thread is for', () => {
     expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
     expect(text(sent.messageId, 'ann')).toContain('[note from boss: ship on Fridays]');
     note(threadId, null);
-    expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next]']);
+    expect(send('ben', ['ann'], { threadId }).notes).toEqual(['[thread: what ships next] [note from boss: taken back]']);
+    expect(send('ben', ['ann'], { threadId }).notes).toBeUndefined();
+  });
+
+  it('counts a note as told once its message left, and says it again where that message is drawn again', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    const one = send('ann', ['ben'], { threadId }).messageId;
+    const two = send('ann', ['ben'], { threadId }).messageId;
+    expect([drawn(one, 'ben'), drawn(two, 'ben')]).toEqual([expect.stringContaining('[note from boss: n]'), expect.stringContaining('[note from boss: n]')]);
+    text(one, 'ben');
+    expect([drawn(one, 'ben'), drawn(two, 'ben')]).toEqual([expect.stringContaining('[note from boss: n]'), expect.not.stringContaining('[note from')]);
+  });
+
+  it('owes a note taken back to who was told it, through a read that cannot show it, and tells nobody else', () => {
+    const threadId = topic();
+    note(threadId, 'n');
+    read('ben', threadId);
+    note(threadId, null);
+    read('ben', threadId);
+    const sent = send('ann', ['ben', 'cleo'], { threadId }).messageId;
+    expect(text(sent, 'cleo')).not.toContain('taken back');
+    expect(text(sent, 'ben')).toContain('[note from boss: taken back]');
+    expect(drawn(sent, 'ben')).toContain('[note from boss: taken back]');
+    expect(text(send('ann', ['ben'], { threadId }).messageId, 'ben')).not.toContain('taken back');
+    expect(store.threadMeta(threadId)).not.toHaveProperty('note');
+  });
+
+  // NFKC would turn these into other words.
+  const KEPT = '① ﬁle x² Ⅳ';
+  it.each<[string, string, string]>([
+    ['square brackets and signs like them', '[a] \ufe47b\ufe48 \uff3bc\uff3d', '(a) (b) (c)'],
+    ['other signs, as written', KEPT + ' \uff08d\uff09', KEPT + ' \uff08d\uff09'],
+    ['a tab, as a space', 'a\tb\nc', 'a b c'],
+  ])('leaves a session %s', (_what, written, shown) => {
+    const threadId = topic();
+    note(threadId, written);
+    expect(text(send('ann', ['ben'], { threadId }).messageId, 'ben')).toContain('[note from boss: ' + shown + ']');
   });
 
   it('says nothing of a note that was taken off a thread without a purpose', () => {
@@ -5357,6 +5401,7 @@ describe('what a thread is for', () => {
     note(threadId, 'n');
     const card = send('ann', ['ben'], { threadId, kind: 'fyi' });
     expect(core.pendingCards('ben', 10, 10_000).join()).not.toContain('[thread:');
+    read('cleo', threadId);
     core.sawThread('cleo', threadId, card.seq);
     expect(send('cleo', ['ann'], { threadId }).notes).toBeUndefined();
   });

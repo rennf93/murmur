@@ -121,6 +121,30 @@ describe('what a group is for', () => {
     expect(s.posts.at(-1)).toMatchObject({ action: 'about', note: null });
   });
 
+  it('follows the broker again in a field saved with spaces around it', async () => {
+    const kept = group({ description: 'The shop' });
+    const s = await section(kept);
+    const [description] = s.fields as [Fake, Fake, Fake];
+    description.type(' The shop API ');
+    s.answer.post = () => { kept.description = 'The shop API'; return json([]); };
+    s.form.dispatch('submit');
+    await settle();
+    expect(description.value).toBe('The shop API');
+    s.state.groups = [group({ description: 'The app' })];
+    s.refresh();
+    expect(description.value).toBe('The app');
+  });
+
+  it('leaves a field alone that was typed in while it was saved', async () => {
+    const s = await section(group());
+    const [description] = s.fields as [Fake, Fake, Fake];
+    description.type('The shop');
+    s.form.dispatch('submit');
+    description.type('The shop API');
+    await settle();
+    expect(description.value).toBe('The shop API');
+  });
+
   it('keeps what is being typed when the group changes elsewhere', async () => {
     const s = await section(group({ description: 'The shop' }));
     const [description, note, save] = s.fields as [Fake, Fake, Fake];

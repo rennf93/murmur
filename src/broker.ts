@@ -148,6 +148,8 @@ interface ConnState {
   dashboard: boolean;
   // An export's connection, as its last register said: nothing it gets counts as served.
   export: boolean;
+  // The command line's, as its last register said.
+  cli: boolean;
   // Long-lived connections (mcp, adapter) count as presence; cli and hook
   // connections only carry an identity for their own requests.
   live: boolean;
@@ -574,6 +576,7 @@ export class Broker {
       via: null,
       dashboard: false,
       export: false,
+      cli: false,
       live: false,
       listening: false,
       ownsSession: false,
@@ -889,6 +892,7 @@ export class Broker {
     let resolved: string;
     conn.via = null;
     conn.export = optBool(rec, 'export') === true;
+    conn.cli = kind === 'cli';
     // A rename registers again without these, so only a given value changes them.
     const listen = optBool(rec, 'listen');
     if (host !== undefined) {
@@ -1302,6 +1306,10 @@ export class Broker {
     if (messageId === undefined && around === undefined && conn.handle !== null && !conn.export) {
       this.core.sawThread(conn.handle, threadId, view.latestSeq);
     }
+    // The command line prints no purpose and no note, so a read of it tells none.
+    if (conn.handle !== null && !conn.export && !conn.cli) {
+      this.core.readAbout(conn.handle, view);
+    }
     if (messageId !== undefined && optBool(rec, 'replyTo') === true) {
       view.replyTo = this.core.replyTo(messageId, this.requireBoundHandle(conn));
     }
@@ -1595,6 +1603,9 @@ export class Broker {
     // Deleted and made again, the group would have lost its setting.
     if (action === 'delete' && this.core.ownerStarts(name)) {
       this.requireOwner(conn, 'deletes a group in which only they start threads');
+    }
+    if (action === 'delete' && this.core.hasAbout(name)) {
+      this.requireOwner(conn, 'deletes a group that has a description or a note');
     }
     const members = optStringArray(rec, 'members');
     const to = optString(rec, 'to');
@@ -2015,6 +2026,7 @@ export class Broker {
       return;
     }
     this.store.updateDelivery(messageId, recipient, { state: 'sent', sentAt: Date.now() });
+    this.core.told(messageId, recipient);
     this.core.countMessage(recipient, 'push', this.store.messageById(messageId) as MessageRow, text);
     this.checkWaiters(threadId);
   }

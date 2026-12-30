@@ -1,4 +1,5 @@
 /* Actions on threads: resolve and archive, mark done. */
+import { focusedRow, rowThread } from './dom.js';
 import { redraw, state } from './state.js';
 import { plural } from './format.js';
 import { where } from './links.js';
@@ -8,7 +9,8 @@ import { loadInbox, markDone, refreshSoon, threadUpdate } from './store.js';
 
 /** Whether every one of these threads is already resolved, and already archived: the actions then undo. */
 export function allIn(ids) {
-  const meta = (id) => (state.thread && state.thread.id === id ? state.thread : state.index.get(id)) || {};
+  const meta = (id) => (state.thread && state.thread.id === id ? state.thread
+    : state.index.get(id) || state.pins?.find((p) => p.threadId === id)?.thread) || {};
   return { resolved: ids.every((id) => meta(id).state === 'resolved'), archived: ids.every((id) => meta(id).archived === true) };
 }
 const PATCH = { resolve: { state: 'resolved' }, reopen: { state: 'open' }, archive: { archived: true }, unarchive: { archived: false } };
@@ -42,8 +44,8 @@ export function targetThreads() {
   // Off Chat, or with the list not shown, the selection is out of sight: only the thread on screen.
   if (where().page !== 'chat' || !listSeen()) return state.thread ? [state.thread.id] : [];
   if (state.picked.size) return [...state.picked];
-  const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('#threadlist-wrap [data-id]');
-  if (f) return [Number(f.dataset.id)];
+  const f = focusedRow();
+  if (f) return [rowThread(f)];
   return state.thread ? [state.thread.id] : [];
 }
 export async function markDoneUi(ids) {

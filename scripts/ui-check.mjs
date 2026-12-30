@@ -396,6 +396,20 @@ const PINS = `(async () => {
   button.click();
   await until('the pinned message', () => pinned() === m + ' t180' && button.getAttribute('aria-pressed') === 'true');
   if (all('#threadlist-wrap [role=option][tabindex="0"]').length !== 1) throw new Error('not one row for the Tab key');
+  const [message, thread] = all('#pinlist [role=option]');
+  if (!message.dataset.pinThread) throw new Error('the row of a pinned message does not say its thread');
+  if (thread.getAttribute('aria-current') !== 'true' || getComputedStyle(thread).boxShadow === 'none') throw new Error('the open pinned thread does not look selected');
+  // A phone showing a thread has its list out of sight, where nothing takes the focus.
+  if (message.checkVisibility()) {
+    const arrow = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    message.focus();
+    arrow('ArrowDown');
+    if (document.activeElement !== thread) throw new Error('the arrow does not go down the pinned rows');
+    arrow('ArrowDown');
+    if (document.activeElement !== document.querySelector('#threadlist [role=option]')) throw new Error('the arrow does not go on into the list');
+    arrow('ArrowUp');
+    if (document.activeElement !== thread) throw new Error('the arrow does not come back to the pinned rows');
+  }
   document.querySelector('#pin-head').click();
   await until('the folded section', () => pinned() === '' && below().join() === before);
   document.querySelector('#pin-head').click();
@@ -418,6 +432,7 @@ const ABOUT = `(async () => {
   type('#group-says', 'One line of the note that is long enough to need more room than a phone has.\\n'.repeat(5).trim());
   save();
   await until('the description under the name', () => $('.group-for').textContent.startsWith('word word') && $('.about-acts button').disabled);
+  if ($('.group-head .slip').getBoundingClientRect().top < $('.group-for').getBoundingClientRect().bottom - 1) throw new Error('the note does not stand under the description');
   const more = $('.slip .toggle-more');
   await until('Show all', () => more.checkVisibility());
   more.click();
@@ -616,6 +631,11 @@ const STATES = [
   ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
   ['pins', 'chat/t180?list=threads', '.msg', ['run:' + PINS]],
   ['pins-row', 'chat?list=threads', '#threadlist [role=option]', ['run:document.querySelector("#threadlist [role=option]:nth-child(2)").focus()', '#row-act:not([hidden]) #row-pin'], '#threadlist-wrap'],
+  ['group-badge-row', 'chat?list=threads', '#threadlist .badge.grp', [`run:(() => {
+    const badge = [...document.querySelectorAll('#threadlist .badge.grp')].find((n) => n.textContent === '@team-api');
+    badge.dispatchEvent(new PointerEvent('pointerenter'));
+    if (!badge.dataset.tip.includes('The shop API')) throw new Error('the badge of a row does not say the description: ' + badge.dataset.tip);
+  })()`], '#threadlist-wrap'],
   ['group-about', 'group/team-api/settings', '#group-for', ['run:' + ABOUT], '.group-about'],
   ['group-about-listed', 'groups', '.tbl', [`run:(() => {
     if (!document.querySelector('.tbl').textContent.includes('The shop API')) throw new Error('the list does not say what a group is for');

@@ -59,6 +59,8 @@ export function aboutSection(at, stale) {
     try {
       await groupCall('about', name, null, what);
       toast('Saved what @' + name + ' is for');
+      // As the broker keeps it, unless more was typed meanwhile: a field left with spaces around it would never follow again.
+      for (const [k, v] of Object.entries(what)) if (inputs[k].value.trim() === (v ?? '')) inputs[k].value = v ?? '';
       refresh();
       redraw('page');
     } catch (e) {
