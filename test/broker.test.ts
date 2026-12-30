@@ -6041,6 +6041,21 @@ describe('files', () => {
   const bodyIn = async (peer: Peer, threadId: number): Promise<string> =>
     (await req<ThreadResult>(peer.client, { type: 'thread', threadId, sinceSeq: -1, full: true })).messages[0]!.body as string;
 
+  it('lists the files of a thread, newest message first, only where mentions are asked for', async () => {
+    const stack = await buildStack();
+    const alpha = await connectPeer(stack, { handle: 'alpha' });
+    await connectPeer(stack, { handle: 'bob' });
+    const plan = await uploadFile(alpha.client, 'plan.png', PNG);
+    const note = await uploadFile(alpha.client, 'note.txt', NOTE);
+    const last = await uploadFile(alpha.client, 'last.txt', NOTE);
+    const first = await send(alpha, ['bob'], [plan.id, note.id]);
+    const then = await req<ReplyResult>(alpha.client, { type: 'reply', messageId: first.messageId, body: 'more', files: [last.id] });
+    const open = { type: 'thread', threadId: first.threadId, sinceSeq: null, full: false };
+    expect((await req<ThreadResult>(alpha.client, { ...open, mentions: true })).attached).toEqual(
+      [{ messageId: then.messageId, ...last }, { messageId: first.messageId, ...plan }, { messageId: first.messageId, ...note }]);
+    expect(await req<ThreadResult>(alpha.client, open)).not.toHaveProperty('attached');
+  });
+
   it.each<[string, number]>([['of three pieces', FILE_PIECE * 2 + 5], ['that ends with a full piece', FILE_PIECE * 2]])('takes a file %s and gives it back whole', async (_, length) => {
     const stack = await buildStack();
     const alpha = await connectPeer(stack, { handle: 'alpha' });

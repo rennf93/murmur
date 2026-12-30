@@ -12,8 +12,8 @@ function clock(zone) {
   return clocks.get(zone);
 }
 // As the broker words a file (src/files.ts).
-const sizeText = (n) => (n < 1024 ? n + ' B' : n < 1024 ** 2 ? Math.round(n / 1024) + ' KB' : Math.round(n / 1024 ** 2 * 10) / 10 + ' MB');
-const wordOf = (type) => (type.startsWith('image/') ? 'picture' : type === 'application/pdf' ? 'PDF' : type === 'text/plain' ? 'text' : 'file');
+export const sizeText = (n) => (n < 1024 ? n + ' B' : n < 1024 ** 2 ? Math.round(n / 1024) + ' KB' : Math.round(n / 1024 ** 2 * 10) / 10 + ' MB');
+export const wordOf = (type) => (type.startsWith('image/') ? 'picture' : type === 'application/pdf' ? 'PDF' : type === 'text/plain' ? 'text' : 'file');
 /** The files of a message by name, type and size; their content is not exported. */
 export const fileList = (files) => files.map((f) => f.name + ' (' + wordOf(f.type) + ', ' + sizeText(f.size) + ')').join(', ');
 

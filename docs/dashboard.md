@@ -104,7 +104,7 @@ A row in the list shows the title and when the thread last moved, then a second 
 
 **Pinned** stands on top of the list, on **Waiting** and on **Threads**, and holds what you keep at hand, newest pin first: a thread with its usual row, or one message with its first line, who wrote it and in which thread. Pin with the pin button that comes with the pointer or the focus on a row, with **Pin** in the thread's menu or `p`, or with the pin beside **Copy** under a message. The same buttons take it off. A pinned thread is listed once, stays there when it is resolved or archived, and goes on with its next part when it is full. The search, the person and the kinds narrow the pins too. Press **Pinned** to fold it; the threads then stand in their usual place.
 
-In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **Pinned here** where one of its messages is pinned, **People**, **Decided here** and **Files and messages**, and each part folds away.
+In an open thread, under its title are the people, the number of messages and the group. The details hold **About** (the thread's id, group, links to other threads and who resolved it), **Pinned here** where one of its messages is pinned, **People**, **Decided here**, **Attached** where the thread has files, and **Files and messages**, and each part folds away.
 
 The cross beside a name under **People** takes that session out of this thread: nothing there reaches it any more, also not through its group ([Leaving a thread](concepts.md#leaving-a-thread)). Whoever was removed, or left by itself, stands below with **Add back**. Writing to it by name brings it back too, and the box says so before you send. On a small screen, **People** in the thread's menu opens the same list.
 
@@ -266,6 +266,18 @@ Where a thread, a session or a group has [commits](#see-the-commits), the files 
 A thread's box names the group when all of it is in the thread, and each session otherwise. It leaves archived sessions out of the recipients. If you name one yourself, the box says that sending brings it back.
 
 If a group's conversation moves to another thread while you have something in the box or are renaming the thread, the page keeps the thread you are writing in and says so above the box. What you send then goes to the people of that thread, unless you chose the recipients yourself. **Show it** opens the new one, and what you typed stays with its thread.
+
+## Send files and pictures
+
+The paperclip under a message box chooses files. You can also paste them, or drag them onto the box or the thread it belongs to; a file dropped anywhere else on the page does nothing. On a phone the file choice offers the camera too. This works in a thread's box, in a conversation, in **New message** and in the answer box of **Overview**.
+
+A message takes up to 5 files of up to 10 MB each, and none that is empty. Each goes up as soon as you add it, and **Send** waits until all are up. One that fails says why, and has **Try again**. The **x** takes a file off. A message may be files alone: its text is then their names.
+
+Pictures are redrawn in your browser first, to at most 2,000 px on the longer side. A photo becomes a JPEG without what the camera wrote into it, the place included. A PNG stays a PNG and is redrawn only when it is larger or carries camera data (EXIF). A GIF goes up as it is. A photo that your browser cannot read goes up as it is too, and a line says so. When a text file looks like it holds a key, a token or a password, **Send** asks first.
+
+A draft keeps the files it has, by name, over a reload and a change of page. A file still going up when you leave the page has to be added again. The broker clears after a day what was never sent; nothing that was sent is deleted by itself.
+
+On a message, pictures stand in a row under the text: press one to see it whole, step through the others with the arrow keys, save it or close it with `Esc`. Other files show their name and size, and a press saves them. The details of a thread list all its files under **Attached**, newest first, each with a link to its message.
 
 ## Tag someone in the text
 

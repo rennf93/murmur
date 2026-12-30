@@ -653,6 +653,7 @@ function threadView(q) {
     if (list.length > 50) out.omitted = list.length - 50;
   }
   if (q.get('mentions') === '1') out.mentions = [...new Set(list.slice().reverse().flatMap((m) => m.references))].slice(0, 50);
+  if (q.get('mentions') === '1') out.attached = list.slice().reverse().flatMap((m) => (m.files || []).map((f) => ({ messageId: m.id, ...f })));
   return out;
 }
 

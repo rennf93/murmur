@@ -1,19 +1,20 @@
 /* The answer box of Overview: the question in full over the message box of the thread, in its reply state. */
 import { autogrow, h, icon, radioGroup, reduced } from './dom.js';
-import { VERDICTS, nameOf } from './format.js';
+import { nameOf } from './format.js';
 import { UNSURE, api } from './api.js';
 import { state } from './state.js';
 import { thread } from './links.js';
 import { toast } from './windows.js';
 import { loadInbox, markDone, refreshSoon } from './store.js';
 import { bodyBlock } from './body.js';
+import { fileRow } from './attached.js';
 import { makeToolbar, sendButton } from './box-tools.js';
-import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, withAnswer } from './box.js';
+import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, verdictChoices, withAnswer } from './box.js';
 import { nextUid } from './picker.js';
 
 /* One box at a time. Its parts share one object, an, made in makeAnswer: an.item is the inbox message. The draft is the
    thread's own, so what is begun here is in Chat too. */
-const touched = (an) => !!an.m.body.value && an.m.body.value !== an.reply.prefill;
+const touched = (an) => an.m.attach.count() > 0 || (!!an.m.body.value && an.m.body.value !== an.reply.prefill);
 export const answerTouched = touched;
 export function keepAnswer(an) {
   const d = an.m.save();
@@ -24,9 +25,7 @@ function paintWho(an) {
   an.label.textContent = 'Replying to ' + to + ', m' + an.reply.id;
 }
 function paintVerdicts(an) {
-  const offered = VERDICTS.filter((v) => v !== 'choice' || an.reply.canChoice);
-  const opts = [{ value: null, label: 'No verdict' }].concat(offered.map((v) => ({ value: v, label: v })));
-  an.verdicts.replaceChildren(radioGroup(opts, an.reply.verdict, (v) => setVerdict(an, v), 'Verdict'));
+  an.verdicts.replaceChildren(radioGroup(verdictChoices(an.reply.canChoice), an.reply.verdict, (v) => setVerdict(an, v), 'Verdict'));
 }
 function setVerdict(an, v) {
   const { m, reply } = an;
@@ -58,8 +57,8 @@ export async function loadQuestion(an) {
     // The row says the subject already.
     const [first, ...rest] = text.split('\n');
     const more = first.trim() === item.firstLine.trim() ? rest.join('\n').trim() : text;
-    an.question.replaceChildren(...(more ? [bodyBlock(more)] : []));
-    an.question.hidden = !more;
+    an.question.replaceChildren(...(more ? [bodyBlock(more)] : []), ...(msg.files ? [fileRow(msg.files)] : []));
+    an.question.hidden = !more && !msg.files;
     an.reply.to = res.replyTo || null;
     an.reply.canChoice = an.reply.canChoice || /^\s*CHOICE\b/i.test(text) || /CHOICE\s*</.test(text);
     paintWho(an);
@@ -67,16 +66,16 @@ export async function loadQuestion(an) {
   } catch (e) { an.question.replaceChildren(h('p', { class: 'muted', text: e.message })); }
 }
 /** A message of its own that stays until it is dismissed, as Chat does for a send whose box has moved on. */
-function putAside(an, body, why) {
+function putAside(an, { body, files }, why) {
   const k = 'u:' + Date.now() + '.' + nextUid();
-  keepDraft(k, { body, why, where: an.item.firstLine });
+  keepDraft(k, { body, why, where: an.item.firstLine, files: files.map((x) => x.name) });
   unsent(k);
 }
 /** The answer is out. What was typed since stays: in the thread's draft, unless that one is another question's. */
 function keepNewer(an) {
   if (!touched(an)) { keepDraft(an.key, null); return; }
   const d = an.m.save();
-  if (an.key !== an.item.threadId) { putAside(an, d.body, 'typed after you sent'); keepDraft(an.key, null); return; }
+  if (an.key !== an.item.threadId) { putAside(an, d, 'typed after you sent'); keepDraft(an.key, null); return; }
   keepDraft(an.key, Object.assign(d, { reply: null }));
   toast('What you typed after sending is kept in the thread.');
 }
@@ -96,7 +95,7 @@ const takes = (an) => (d) => {
       an.unsure = why === UNSURE;
       // The inbox says whether it arrived: a row that leaves then says so.
       if (an.unsure) refreshSoon();
-      if (touched(an)) { putAside(an, d.body, why); return; }
+      if (touched(an)) { putAside(an, d, why); return; }
       const back = Object.assign(d, { error: why });
       keepDraft(an.key, back);
       if (an.node.isConnected) an.m.load(back); else toast('Not sent: ' + why, 'err');
@@ -147,7 +146,7 @@ export function makeAnswer(item, sent, close) {
   an.send.lastChild.textContent = 'Send and mark done';
   an.node = h('div', { class: 'ans', onkeydown: (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } } },
     an.question, an.gone, h('div', { class: 'dock-surface' }, h('div', { class: 'quote' }, an.label, an.verdicts),
-      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, an.tools.el),
+      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, m.attach.node, an.tools.el),
     h('div', { class: 'ans-foot' }, quick(an), h('a', { class: 'lk', href: thread(item.threadId, item.id), tip: 'Read the whole thread',
       text: 'Open thread' })));
   paintWho(an);

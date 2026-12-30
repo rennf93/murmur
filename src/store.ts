@@ -1742,6 +1742,13 @@ export class Store {
       .all(messageId) as StoredFile[];
   }
 
+  // Every file on a message of the thread, newest message first.
+  threadFiles(threadId: number): Array<Omit<StoredFile, 'sha' | 'by'> & { messageId: number }> {
+    return this.stmt('SELECT m.message_id AS messageId, f.id, f.name, f.type, f.size FROM messages t JOIN message_files m ON m.message_id = t.id ' +
+      'JOIN files f ON f.id = m.file_id WHERE t.thread_id = ? ORDER BY t.seq DESC, m.place')
+      .all(threadId) as Array<Omit<StoredFile, 'sha' | 'by'> & { messageId: number }>;
+  }
+
   attachFiles(messageId: number, fileIds: number[]): void {
     fileIds.forEach((id, place) => this.stmt('INSERT INTO message_files (message_id, file_id, place) VALUES (?, ?, ?)').run(messageId, id, place));
   }

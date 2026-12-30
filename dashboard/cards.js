@@ -16,6 +16,7 @@ import { newDay, newRoot, saysTo, withReply } from './roots.js';
 import { topBlocks } from './channel.js';
 import { answerButtons, drawButtons, takeBack } from './answer-press.js';
 import { pinButton } from './pins.js';
+import { fileRow } from './attached.js';
 
 /** The conversation beside the column, handed in by its module: it draws with the messages of this one. */
 let talk = null;
@@ -217,6 +218,7 @@ export function card(m, { inTalk = false, to = null } = {}) {
         to ? h('a', { href: addressOf(m.threadId, { m: to }), class: 'msg-reply', tip: 'Jump to the message this replies to',
           onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openMessage(to); } }, icon('reply', 'xs'), 'to m' + to) : null),
       bodyOf(m, !inTalk),
+      m.files ? fileRow(m.files) : null,
       m.truncated ? h('p', { class: 'note', text: 'Agents were sent the first 4,000 characters.' }) : null,
       m.supersedes ? h('p', { class: 'note' }, 'Supersedes ', inline('m' + m.supersedes)) : null,
       footLine(m),

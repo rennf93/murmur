@@ -27,7 +27,7 @@ let opened = null; // the window that was opened last
 /* The window's parts share one object, win: what was opened (o), its draft's place and owner, the box and its tools. */
 const shown = (win) => el.sheetBody.contains(win.send) && el.sheetLayer.classList.contains('open');
 const lock = (on) => { for (const n of el.sheetBody.children) n.inert = on; };
-const dirty = ({ m, o }) => !!(m.body.value || m.refs.value || m.c.kind || m.c.mode || m.c.topic) || m.c.to.join() !== (o.to || []).join();
+const dirty = ({ m, o }) => !!(m.body.value || m.attach.count() || m.refs.value || m.c.kind || m.c.mode || m.c.topic) || m.c.to.join() !== (o.to || []).join();
 function changed(win) {
   if (!win.tools) return;
   win.tools.paint();
@@ -109,7 +109,7 @@ export function openComposer(o = {}) {
   el.sheetBody.replaceChildren(...[
     o.ctx ? h('p', { class: 'sheet-ctx', text: o.ctx }) : null,
     h('div', { class: 'cm-to' }, h('label', { class: 'to-lbl', for: m.picker.input.id, text: 'To' }), m.picker.el),
-    m.toErr, m.archivedLine, m.topicField, m.body, m.tagList, m.tagLine, m.bodyErr, win.tools.el].filter(Boolean));
+    m.toErr, m.archivedLine, m.topicField, m.body, m.tagList, m.tagLine, m.bodyErr, m.attach.node, win.tools.el].filter(Boolean));
   for (const n of el.sheetBody.children) n.inert = false;
   const named = o.newThread && !m.topicField.hidden && !m.topicIn.parentElement.hidden;
   openLayer(el.sheetLayer, named ? m.topicIn : m.c.to.length ? m.body : m.picker.input);

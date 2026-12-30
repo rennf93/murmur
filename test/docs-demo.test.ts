@@ -253,7 +253,7 @@ describe('the demo in the docs', () => {
     const want = await served(url(real, 'crew', name === 'inbox of a session' ? 'loader' : 'lead'));
     // Only the demo's messages carry files; the bus here has none.
     const got = JSON.parse(JSON.stringify(await demo(url(await demoIds(), 'team-api', 'load-tester')),
-      (k, v: Json) => (k === 'files' && v?.[0]?.size !== undefined ? undefined : v)));
+      (k, v: Json) => (k === 'files' && v?.[0]?.size !== undefined ? undefined : k === 'attached' ? [] : v)));
     // A paged search keys its threads by id, and the ids differ: compare what one holds.
     const flat = (v: Json): Json => (v.threads === undefined ? v : { ...v, threads: Object.values(v.threads) });
     // Which threads have a title differs from bus to bus; their fields have a case of their own.

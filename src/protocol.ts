@@ -315,6 +315,8 @@ export interface ThreadResult extends ThreadInfo {
   writers?: string[];
   // Only when asked for: every reference in the thread, newest first, each once, at most 50.
   mentions?: string[];
+  // With mentions: every file on a message of the thread, newest message first.
+  attached?: Array<FileInfo & { messageId: number }>;
   // Only when asked for, on the owner's connection: the starting messages, newest first, and how many are older.
   roots?: RootRow[];
   moreRoots?: number;

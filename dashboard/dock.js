@@ -1,7 +1,7 @@
 /* The message boxes docked at the foot of a thread: the column's starts a conversation, the one of a conversation replies in it. */
 import { $, autogrow, el, h, icon, radioGroup } from './dom.js';
 import { redraw, state } from './state.js';
-import { VERDICTS, VERDICT_SAYS, fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
+import { fmtN, isArchived, isGroupName, nameOf, subjectParts } from './format.js';
 import { api, failHead } from './api.js';
 import { clearDock, openedPop, toast } from './windows.js';
 import { where } from './links.js';
@@ -15,7 +15,7 @@ import { replyTarget } from './roots.js';
 import { makeToolbar, sendButton } from './box-tools.js';
 import { asGroup } from './tags.js';
 import { answerNotes } from './tag-box.js';
-import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, withAnswer } from './box.js';
+import { BARE, KEYWORD, drafts, keepDraft, makeComposer, unsent, verdictChoices, withAnswer } from './box.js';
 import { paintHead } from './thread-head.js';
 import { refreshDeliveries, renderCards, syncThread } from './cards.js';
 import { givenName } from './thread-name.js';
@@ -23,7 +23,7 @@ import { givenName } from './thread-name.js';
 /* docked message box at the foot of the thread view: one surface, recipients on a quiet line above the text,
    a toolbar of popover menus below it. A reply uses the same box, with a line that says what it answers.
    Its parts share one object, dk, made in buildDock. */
-const occupied = (d) => !!(d && (d.body || d.refs || d.kind || d.mode || d.reply || d.to));
+const occupied = (d) => !!(d && (d.body || d.files?.length || d.refs || d.kind || d.mode || d.reply || d.to));
 /** A box's messages: the rows of the column, or those of its conversation. */
 const listOf = (dk) => (dk.root ? dk.t.conv?.messages || [] : dk.t.messages);
 const msgOf = (dk) => listOf(dk).find((x) => x.id === dk.reply.id);
@@ -32,7 +32,7 @@ const waiting = (dk) => { const msg = msgOf(dk); return msg ? isWaiting(msg) : d
 const save = (dk) => {
   const d = dk.m.save();
   // Whom it answers by itself is not the owner's work, until there are words meant for that one.
-  if (d.reply && !d.reply.chosen && (!d.body || d.body === d.reply.prefill)) d.reply = null;
+  if (d.reply && !d.reply.chosen && (!d.body || d.body === d.reply.prefill) && !d.files.length) d.reply = null;
   keepDraft(keyOf(dk), occupied(d) ? d : null);
 };
 // A continued thread's box stays addressed to the group that went on.
@@ -114,7 +114,8 @@ function giveBack(dk, d, why) {
   const box = onScreen && onScreen.id === t.id ? onScreen : null;
   if (box ? box.own() : occupied(drafts[keyOf(dk)])) {
     const k = 'u:' + Date.now() + '.' + nextUid();
-    keepDraft(k, { body: d.body, why, where: subjectParts(givenName(t), threadSubject(t)).text || 't' + t.id });
+    const where = subjectParts(givenName(t), threadSubject(t)).text || 't' + t.id;
+    keepDraft(k, { body: d.body, why, where, files: d.files.map((x) => x.name) });
     unsent(k);
     return;
   }
@@ -165,7 +166,8 @@ async function wentOn(dk, to, at) {
   const { t, m } = dk;
   if (viewShown() && state.sel === to) return toast(WENT_ON, 'info'); // the stream showed it before the answer
   const sc = $('.tv-scroll', el.view);
-  const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !m.body.value && !$('.layer.open');
+  const busy = !!m.body.value || m.attach.count() > 0;
+  const waiting = viewShown() && state.thread === t && state.sel === t.id && sc && sc.scrollTop === at && !busy && !$('.layer.open');
   if (!waiting) return wentOnLink(to);
   toast(WENT_ON, 'info');
   setFocusBox(to);
@@ -211,9 +213,7 @@ function showReply(dk) {
   // Whom the box answers by itself cannot be taken off.
   dk.quoteX.hidden = !reply.chosen;
   qLabel.textContent = 'Replying to ' + nameOf(reply.sender) + ', m' + reply.id;
-  const opts = [{ value: null, label: 'No verdict', tip: 'Reply without saying yes or no' }]
-    .concat(VERDICTS.filter((v) => v !== 'choice' || reply.canChoice).map((v) => ({ value: v, label: v, tip: VERDICT_SAYS[v] })));
-  qVerdicts.replaceChildren(radioGroup(opts, reply.verdict, (v) => setVerdict(dk, v), 'Verdict'));
+  qVerdicts.replaceChildren(radioGroup(verdictChoices(reply.canChoice), reply.verdict, (v) => setVerdict(dk, v), 'Verdict'));
 }
 async function askWho(dk) {
   const r = dk.reply;
@@ -249,7 +249,7 @@ function setReply(dk, msg, o = {}) {
 /** The box of a conversation answers `msg` by itself, unless the owner chose, or wrote, something. */
 function aim(dk, msg) {
   const was = dk.reply;
-  if (was && (was.chosen || was.id === msg.id || (dk.m.body.value && dk.m.body.value !== was.prefill))) return;
+  if (was && (was.chosen || was.id === msg.id || dk.m.attach.count() || (dk.m.body.value && dk.m.body.value !== was.prefill))) return;
   setReply(dk, msg, { silent: true });
 }
 /** Escape or X: the box answers whom it answers by itself again, with the typed text kept. */
@@ -306,7 +306,7 @@ export function buildDock(t, { root = null } = {}) {
   const node = h('div', { class: 'dock' }, h('div', { class: 'dock-in' },
     h('div', { class: 'dock-surface' },
       dk.quote, h('div', { class: 'dock-to' }, dk.toSum), dk.editor,
-      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, dk.waitLine, dk.tools.el)));
+      m.archivedLine, m.body, m.tagList, m.tagLine, m.bodyErr, dk.waitLine, m.attach.node, dk.tools.el)));
   new ResizeObserver(clearDock).observe(node);
   return { node, handle: made };
 }

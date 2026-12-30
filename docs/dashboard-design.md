@@ -93,6 +93,8 @@ Every page is a document of its own, and a page change is a link the browser fol
 | `state.js` | The shared data, and `redraw` and `onRedraw`: the module that draws a part registers it, and code below it asks for a redraw without importing it. |
 | `store.js` | Loads the shared data and is the only module that changes it. |
 | `export-source.js` | What an export reads, asked of the server's routes. No DOM: `get(path)` is handed in. |
+| `attach.js` | Files on a message box: the limits, a picture redrawn, the upload, the chips, paste and drop. |
+| `attached.js` | Files on a message: loading a picture into a `data:` address with a small cache, the row under a text, a picture shown whole, saving. |
 | `download.js` | The download button, its format menu, the one export that runs and the saving. The other `export-*.js` modules, the same ones `murmur export` uses, load with `import()` when a format is chosen. |
 
 A new page needs its two files in `pages/`, its address in `links.js` and its route in `src/dashboard.ts`. No page script imports another page script.
@@ -150,3 +152,5 @@ The search page and the search window share `search-query.js` (filter words, add
 ## The message box
 
 The box under a thread, the one under a conversation and the New message window are one composer. A thread's box starts a new conversation and is addressed to what you chose in it, else to the group whose conversation it is, else to the participants. What you chose is part of the draft, and drafts survive a change of page and a reload. Send takes the message out of the box at once, so one press never sends it twice. A message that fails comes back with the reason: to the thread box or the open window it was written in, or under New message if that window is gone. It never replaces newer text, so a thread that has some offers the failed text to copy, and it never joins text meant for someone else.
+
+Every box has the same tray of files (`attach.js`), above its toolbar. A file goes up as soon as it is added and Send is off until all are up; the tooltip says why. A draft keeps ids and names, never content, and an upload under way lives only as long as the document. Where a file is dropped decides the box: the box itself or the thread it belongs to; anywhere else the drop is swallowed.

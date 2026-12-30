@@ -1307,6 +1307,7 @@ export class Broker {
     }
     if (optBool(rec, 'mentions') === true) {
       view.mentions = this.core.mentions(threadId);
+      view.attached = this.core.attached(threadId);
     }
     const radius = optNumber(rec, 'radius') ?? 10;
     const first = (sinceSeq !== null && sinceSeq < 0) || (around !== undefined && around <= radius);

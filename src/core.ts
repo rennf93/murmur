@@ -1935,6 +1935,10 @@ export class MurmurCore {
     return this.store.threadReferences(threadId, MENTIONS_MAX);
   }
 
+  attached(threadId: number): NonNullable<ThreadResult['attached']> {
+    return this.store.threadFiles(threadId);
+  }
+
   // An empty query with kinds lists them, newest first.
   search(arg: {
     query: string;

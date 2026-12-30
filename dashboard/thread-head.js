@@ -27,6 +27,8 @@ import { openHandoff } from './handoff-window.js';
 import { channelName } from './list-rows.js';
 import { aboutLines, editAbout } from './channel.js';
 import { canPin, pinThread, threadPinned } from './pins.js';
+import { SHOWN, saveFile, showPicture } from './attached.js';
+import { sizeText } from './export-files.js';
 
 /** A thread's facts and its first message. */
 const headOf = (id) => api('/api/thread?threadId=' + id + '&around=0&radius=0');
@@ -316,6 +318,19 @@ function files(t, refs) {
   }, text: 'Show all ' + fmtN(refs.length) }) : null;
   return [box, more];
 }
+/** Every file of the thread, newest first: a press shows or saves it, the link goes to its message. */
+function attachedRows(t, list) {
+  return list.map((f) => h('div', { class: 'ti-row' },
+    h('button', { type: 'button', class: 'ti two-l', 'data-k': 'att:' + f.id + '.' + f.messageId, tip: SHOWN.has(f.type) ? 'Show it whole' : 'Download it',
+      onclick: () => { closePop(false); if (SHOWN.has(f.type)) showPicture([f], 0); else saveFile(f); } },
+      h('b', { text: f.name }), h('small', { class: 'num', text: sizeText(f.size) })),
+    h('a', { class: 'lk', href: thread(t.id, f.messageId), 'data-k': 'atm:' + f.id + '.' + f.messageId, tip: 'Jump to its message', onclick: (e) => {
+      if (elsewhere(e)) return;
+      e.preventDefault();
+      closePop(false);
+      openMessage(f.messageId);
+    } }, 'm' + f.messageId)));
+}
 function commitSection(t, seen) {
   const [toggle, fold] = commitsFold(t, seen);
   const save = downloadBtn('the commits of this thread', TABLE, (read, ctx) => read.commits(ctx, { thread: t.id }));
@@ -331,6 +346,7 @@ export function infoNodes(t, seen = detailsSeen()) {
     info.decided ? section('decided', 'Decided here', info.decided.length,
       info.decided.length ? info.decided.map(jumpRow(t, 'd', 'Jump to this decision')) : none('No decisions yet.')) : null,
     commitSection(t, seen),
+    info.attached?.length ? section('attached', 'Attached', info.attached.length, attachedRows(t, info.attached)) : null,
     info.mentions && info.mentions.length ? section('files', 'Files and messages', info.mentions.length, files(t, info.mentions)) : null,
   ].filter(Boolean);
 }
@@ -364,7 +380,7 @@ export async function loadInfo() {
       api('/api/thread?threadId=' + t.id + '&mentions=1'),
     ]);
     if (state.thread !== t) return;
-    setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions });
+    setThreadInfo(t, { decided: found.hits || [], mentions: view.mentions, attached: view.attached });
     paintInfo();
   } catch (_) { /* the next message tries again */ }
 }

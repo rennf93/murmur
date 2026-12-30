@@ -1923,3 +1923,33 @@ button.sr-old { cursor: pointer; }
 @media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 0.75rem; white-space: nowrap; } }
 @media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 0.375rem; } }
 @media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 0.375rem; } .tbl td.cmp-cell:has(.cmp:empty) { display: none; } }
+
+/* Files: on a message, in the message box, and one picture whole ----------- */
+.files { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.5rem; }
+.files-row { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+/* The room is there before the picture is. */
+.pic { width: 7.5rem; height: 5.625rem; overflow: hidden; border-radius: 0.5rem; background: var(--surface-sunken); box-shadow: 0 0 0 1px var(--line); }
+.pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pic img:not([src]), .tray-chip img:not([src]), .whole-b img:not([src]) { visibility: hidden; }
+.file-chip, .tray-chip { display: flex; align-items: center; gap: 0.5rem; max-width: 100%; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.625rem; border-radius: 0.625rem; background: var(--surface-sunken); color: var(--fg-2); font-size: 0.8125rem; }
+.file-n, .tray-n { min-width: 0; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.file-chip small, .tray-chip small { flex: none; color: var(--fg-3); font-size: 0.75rem; }
+.file-chip small, .tray-chip small, .whole-s { font-variant-numeric: tabular-nums; }
+.tray { padding: 0.375rem 0.625rem 0; }
+.tray-list { display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0; list-style: none; }
+.tray-chip { position: relative; overflow: hidden; padding-right: 0.25rem; }
+.tray-chip.bad { flex-wrap: wrap; }
+.tray-chip img { width: 2rem; height: 2rem; flex: none; border-radius: 0.375rem; object-fit: cover; }
+.tray-chip.bad { background: var(--danger-soft); }
+.tray-chip.bad small { flex: 1 1 auto; min-width: 0; color: var(--danger); }
+.tray-chip .text-btn { min-height: 2.25rem; color: var(--fg); text-decoration: underline; }
+.tray-chip.busy::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 0.125rem; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .tray-chip.busy::after { width: 40%; animation: tray-go 1.2s ease-in-out infinite; } }
+@keyframes tray-go { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.tray-said { padding: 0.25rem 0; }
+.dropping { outline: 0.1875rem dashed var(--accent); outline-offset: -0.1875rem; }
+.dialog.whole { display: flex; flex-direction: column; width: min(70rem, 100%); overflow: hidden; }
+.whole-b { display: grid; place-items: center; min-height: 12rem; overflow: auto; padding: 0.75rem; }
+.whole-b img { max-width: 100%; max-height: calc(var(--vv-h, 100vh) - 12rem); object-fit: contain; }
+.sec .ti-row .lk { display: inline-flex; flex: none; align-items: center; min-height: 2.25rem; padding: 0 0.375rem; font-size: 0.75rem; }
+@media (pointer: coarse) { .tray-chip .icon-btn { width: 2.25rem; height: 2.25rem; } .dock-bar .tb { min-height: 2.25rem; min-width: 2.25rem; justify-content: center; } }

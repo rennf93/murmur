@@ -21,7 +21,7 @@ const DOWN = '.page, .win-body, .dialog, .menu, .tv-pop';
 // Wider than a phone, and the details of a thread still open over it.
 const BETWEEN = { width: 870, height: 1262 };
 // Pictured in the dark as well.
-const DARK = ['thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
+const DARK = ['files-box', 'files-message', 'files-whole', 'files-compose', 'files-answer', 'thread-named', 'commit-not-asked', 'entire-form', 'entire-plan', 'handoff-session', 'handoff-summary'];
 // link, the file of pages/ that answers it, what shows that it is drawn. The addresses are ROUTES in src/dashboard.ts.
 const PAGES = [
   ['overview', 'overview', '.att'],
@@ -312,6 +312,9 @@ const HANDLES = panels(`await new Promise((done) => setTimeout(done, 600));
       const b = n.getBoundingClientRect();
       // What reaches across the whole handle runs on under a panel that lies over the thread.
       if (b.left < r.left && b.right > r.right) continue;
+      // So does what only just ends under a conversation that lies over the thread.
+      const conv = document.querySelector('.tv-conv');
+      if (b.left < r.left && conv && getComputedStyle(conv).position === 'absolute' && !conv.contains(n) && edge.classList.contains('edge-conv')) continue;
       if (window.__c.seen(n) && b.left < r.right - 0.5 && r.left < b.right - 0.5 && b.top < r.bottom && r.top < b.bottom) {
         throw new Error(edge.className + ' lies over ' + window.__c.name(n));
       }
@@ -462,11 +465,148 @@ const SPY = `(() => {
   const real = window.fetch;
   window.fetch = (p, o) => { if (/api.reply$/.test(p)) sessionStorage.setItem('answers', 'sent'); return real(p, o); };
 })()`;
+// Files made in the page, put into its boxes the three ways there are.
+const FILES_LONG = 'quarterly-capacity-report-of-the-warehouse-copy-with-all-its-appendices-final-second-review.txt';
+const FILES = `run:(() => {
+  const until = async (what, f) => {
+    for (let i = 0; i < 200; i++) { const got = await f(); if (got) return got; await new Promise((done) => setTimeout(done, 25)); }
+    throw new Error('it never came: ' + what);
+  };
+  const picture = async (name, width, height, hue, type = 'image/png') => {
+    const c = Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'hsl(' + hue + ' 60% 55%)';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = 'white';
+    ctx.fillRect(width / 8, height / 8, width / 3, height / 3);
+    return new File([await new Promise((done) => c.toBlob(done, type))], name, { type });
+  };
+  // The files of a phone: a JPEG with where it was taken in an EXIF block behind its first marker.
+  const photo = async () => {
+    const jpeg = new Uint8Array(await (await picture('x.jpg', 2400, 1600, 200, 'image/jpeg')).arrayBuffer());
+    const tiff = [77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0,
+      0, 1, 0, 1, 0, 2, 0, 0, 0, 2, 78, 0, 0, 0, 0, 0, 0, 0];
+    const block = [69, 120, 105, 102, 0, 0, ...tiff];
+    return new File([jpeg.slice(0, 2), Uint8Array.from([0xff, 0xe1, 0, block.length + 2, ...block]), jpeg.slice(2)], 'photo.jpg', { type: 'image/jpeg' });
+  };
+  const text = (name, words = 'an invented note') => new File([words], name, { type: 'text/plain' });
+  const carrier = (files) => { const dt = new DataTransfer(); files.forEach((f) => dt.items.add(f)); return dt; };
+  const box = () => document.querySelector(window.__f.where);
+  const choose = (files) => { const input = box().querySelector('input[type=file]'); input.files = carrier(files).files;
+    input.dispatchEvent(new Event('change')); };
+  const paste = (files) => box().querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: carrier(files), bubbles: true, cancelable: true }));
+  const drag = (type, on, files) => { const e = new DragEvent(type, { dataTransfer: carrier(files), bubbles: true, cancelable: true }); on.dispatchEvent(e); return e; };
+  const up = (n) => until(n + ' files up', () => document.querySelectorAll(window.__f.where + ' .tray-chip:not(.busy)').length === n);
+  const sent = async () => {
+    const send = box().querySelector('.send-btn');
+    await until('Send', () => !send.disabled);
+    send.click();
+    return until('the pictures of the message', () => {
+      document.querySelector('.tv .msg:last-of-type .files')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const imgs = [...document.querySelectorAll('.tv .msg:last-of-type .pic img')];
+      return imgs.length && imgs.every((i) => i.complete && i.naturalWidth) && imgs;
+    });
+  };
+  const five = async () => { choose(await Promise.all([40, 100, 160, 220, 280].map((hue, i) => picture('chart-' + (i + 1) + '.png', 480, 320, hue)))); await up(5); };
+  window.__f = { where: '.tv .dock', until, picture, photo, text, choose, paste, drag, up, sent, five };
+})()`;
+const filesDo = (body) => [FILES, `run:(async () => { const f = window.__f; ${body} })()`];
+const FILES_IN = filesDo(`f.choose([f.text('${FILES_LONG}')]); await f.up(1);
+  f.paste([await f.picture('pasted.png', 300, 200, 30)]); await f.up(2);
+  const col = document.querySelector('.tv-col');
+  f.drag('dragover', col, [f.text('dropped.txt')]);
+  if (!document.querySelector('.tv.dropping')) throw new Error('no sign while a file is dragged over the thread');
+  const away = f.drag('dragover', document.querySelector('#rail'), [f.text('x.txt')]);
+  if (!away.defaultPrevented || document.querySelector('.dropping')) throw new Error('a drop beside the thread is not swallowed');
+  if (!f.drag('drop', document.querySelector('#rail'), [f.text('x.txt')]).defaultPrevented) throw new Error('the page would be left');
+  f.drag('drop', col, [f.text('dropped.txt')]); await f.up(3);
+  f.choose([new File([], 'empty.txt'), f.text('a.txt'), f.text('b.txt'), f.text('c.txt')]); await f.up(5);
+  const said = document.querySelector('.tray-said').textContent;
+  if (!said.includes('empty.txt is empty') || !said.includes('takes 5 files')) throw new Error('what was left out is not said: ' + said);`);
+const FILES_PHOTO = filesDo(`const real = window.fetch; let went = null;
+  window.fetch = (p, o) => { if (String(p).includes('api/files?')) went = o.body; return real(p, o); };
+  f.choose([await f.photo()]); await f.up(1);
+  const bytes = new TextDecoder('latin1').decode(await went.arrayBuffer());
+  if (bytes.includes('Exif')) throw new Error('the place went up with the photo');
+  const size = await createImageBitmap(went);
+  if (size.width !== 2000 || size.height !== 1333) throw new Error('it went up at ' + size.width + ' by ' + size.height);`);
+const FILES_FAILED = filesDo(`const real = window.fetch;
+  window.fetch = (p, o) => (String(p).includes('api/files?') ? Promise.resolve(new Response(
+    JSON.stringify({ error: { code: 'bad_request', message: 'the files are full: 1 GB in all' } }), { status: 400 })) : real(p, o));
+  f.choose([f.text('a.txt')]);
+  await f.until('the reason', () => document.querySelector('.tray-chip.bad'));
+  if (!document.querySelector('.tv .dock .send-btn').disabled) throw new Error('Send is on with a failed file');`);
+const FILES_SENT = `await f.five(); f.choose([f.text('${FILES_LONG}')]);
+  const said = document.querySelector('.tray-said').textContent;
+  if (!said.includes('takes 5 files')) throw new Error('a sixth was taken');
+  await f.sent();`;
+const FILES_MESSAGE = filesDo(`${FILES_SENT}
+  f.choose([f.text('${FILES_LONG}'), await f.picture('one.png', 320, 240, 120)]); await f.up(2); await f.sent();`);
+const FILES_WHOLE = filesDo(`${FILES_SENT}
+  const first = document.querySelector('.tv .msg:last-of-type .pic');
+  const layer = () => document.querySelector('#picture-layer.open');
+  const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+  const title = () => layer().querySelector('h2').textContent;
+  first.focus(); first.click();
+  await f.until('the picture whole', () => layer()?.querySelector('img').naturalWidth);
+  key('ArrowRight');
+  if (title() !== 'chart-2.png') throw new Error('the arrow did not step: ' + title());
+  key('Escape');
+  if (layer() || document.activeElement !== first) throw new Error('Escape did not close it and give the focus back');
+  await f.until('it gone', () => !document.querySelector('#picture-layer'));
+  first.click();
+  await f.until('the picture again', () => layer()?.querySelector('img').naturalWidth);`);
+// The other three boxes: New message, a conversation's, and the answer box under a question of Overview that has files itself.
+const threeWays = (on) => `await f.up(1); f.paste([await f.picture('pasted.png', 300, 200, 30)]); await f.up(2);
+  f.drag('drop', document.querySelector('${on}'), [f.text('dropped.txt')]); await f.up(3);`;
+const FILES_COMPOSE = ['press:#new-btn', '#sheet-body textarea', ...filesDo(`f.where = '.dialog.compose'; f.choose([f.text('a.txt')]); ${threeWays('.dialog.compose')}`)];
+const FILES_TALK = ['.replies', 'press:.replies', '#conv-col .msg', ...filesDo(`f.where = '#tv-conv .dock'; f.choose([f.text('a.txt')]); ${threeWays('#tv-conv')}
+  if (document.querySelector('.tv .dock .tray-chip')) throw new Error('the thread took a file of the conversation');`)];
+const FILES_ANSWER = filesDo(`const file = async (given) => (await (await fetch('/api/files?name=' + given.name, { method: 'POST', body: given })).json()).file;
+  const files = [await file(await f.picture('before.png', 320, 240, 90)), await file(f.text('notes.txt'))];
+  const { loadInbox } = await import('/store.js');
+  // The oldest one: only so many questions stand on Overview.
+  murmurDemo.post(180, 'reviewer', 'Which of these?', { sam: 'delivered' }, { kind: 'question', at: 1 }).files = files;
+  await loadInbox();
+  const row = await f.until('the question', () => [...document.querySelectorAll('.ask')].find((n) => n.textContent.includes('Which of these?')));
+  row.querySelector('[aria-expanded]').click();
+  await f.until('its files', () => document.querySelector('.ans-q .pic img')?.naturalWidth && document.querySelector('.ans-q .file-chip'));
+  f.where = '.ans'; f.choose([f.text('a.txt')]); ${threeWays('.ans')}`);
+// The narrowest phone: nothing of the files can be pushed sideways.
+const FILES_NARROW = ['size:320', ...filesDo(`${FILES_SENT} f.choose([f.text('${FILES_LONG}'), await f.photo()]); await f.up(2);
+  for (const s of document.querySelectorAll('.tv-scroll, .dock, .msg, .tray, body')) {
+    if (s.scrollWidth > s.clientWidth) throw new Error(s.className + ' can be pushed ' + (s.scrollWidth - s.clientWidth) + ' px sideways');
+  }`)];
 const STATES = [
   ['answers-whole', 'overview', '.ans-b', ['run:' + WHOLE]],
   ['answers-enter-held', 'overview', '.ans-b', ['run:' + SPY, 'hold:.ans-b', '.ans-b.going', `run:(() => {
     if (sessionStorage.getItem('answers')) throw new Error('a key held down sent the answer');
   })()`]],
+  ['files-box', 'chat/t180', '.msg', FILES_IN, '.tv .dock'],
+  ['files-photo', 'chat/t180', '.msg', FILES_PHOTO, '.tv .dock'],
+  ['files-failed', 'chat/t180', '.msg', FILES_FAILED, '.tv .dock'],
+  ['files-message', 'chat/t180', '.msg', FILES_MESSAGE, '.tv .msg:last-of-type'],
+  ['files-whole', 'chat/t180', '.msg', FILES_WHOLE],
+  ['files-details', 'chat/t180', '.msg', [...filesDo(`${FILES_SENT}
+    // The details are read again a moment after a message came.
+    const { state } = await import('/state.js');
+    await f.until('the details with the pictures', () => state.thread.info?.attached?.some((x) => x.name === 'chart-1.png'));`), '#tv-info-btn', '[data-sec="attached"] .ti', `run:[...document.querySelectorAll('[data-sec="attached"]')]
+    .find((n) => window.__c.seen(n)).scrollIntoView({ block: 'center', behavior: 'instant' })`, `run:(async () => {
+    const f = window.__f;
+    const part = () => [...document.querySelectorAll('[data-sec="attached"]')].find((n) => window.__c.seen(n));
+    [...part().querySelectorAll('.ti')].find((n) => n.textContent.includes('.png')).click();
+    await f.until('the picture from the details', () => document.querySelector('#picture-layer.open img')?.naturalWidth);
+    document.querySelector('#picture-layer [aria-label=Close]').click();
+    await f.until('it gone', () => !document.querySelector('#picture-layer'));
+    if (!part()) document.querySelector('#tv-info-btn').click();
+    const link = (await f.until('the details again', part)).querySelector('.lk');
+    link.click();
+    await f.until('its message', () => document.querySelector('#m-' + link.textContent.slice(1) + '.flash'));
+  })()`, '#tv-info-btn']],
+  ['files-narrow', 'chat/t180', '.msg', FILES_NARROW],
+  ['files-compose', 'chat/t180', '.msg', FILES_COMPOSE],
+  ['files-conversation', 'chat/t180', '.msg', FILES_TALK, '#tv-conv .dock'],
+  ['files-answer', 'overview', '.att', FILES_ANSWER, '.ans'],
   ['answers-overview', 'overview', '.ans-b', ['run:' + PRESSED]],
   ['answers-counting', 'overview', '.ans-b', ['press:.ans-b', '.ans-b.going'], '.ans-b.going'],
   ['answers-page-left', 'overview', '.ans-b', ['run:' + LEFT, 'go:Promise.resolve("usage")', `run:(() => {
