@@ -190,7 +190,7 @@ export async function group(ctx, word) {
   };
 }
 
-// What waits for a session, without the notices that need no answer. Inside an agent's session the broker shows no other one's inbox.
+// What waits for a session's answer; an older broker sends its notices along. Inside an agent's session the broker shows no other one's inbox.
 async function unanswered(ctx, handle) {
   let found;
   try {

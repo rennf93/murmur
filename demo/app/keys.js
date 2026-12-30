@@ -65,7 +65,7 @@ export function onKey(e) {
     gPending = false; clearTimeout(gTimer);
     if (e.key === GO.waiting) { e.preventDefault(); goView('waiting'); return; }
     if (e.key === GO.all) { e.preventDefault(); goView('all'); return; }
-    const to = PLACES.find((x) => x.key === e.key);
+    const to = PLACES.find((x) => x.key === e.key && x.here?.() !== false);
     if (to) { e.preventDefault(); goPlace(to); return; }
   }
   if (intoBox(e)) return;

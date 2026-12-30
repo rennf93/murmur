@@ -1072,6 +1072,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-entire-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Entire page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1722,6 +1733,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-entire-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Entire page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1828,6 +1850,17 @@
 <p>It shows the repository, the kind, the first four characters and the length, and asks one by one. A word of your own list can never be passed.</p>
 <h2 id="turn-it-off">Turn it off<a class="headerlink" href="#turn-it-off" title="Permanent link">&para;</a></h2>
 <p>Press <strong>Turn off</strong> under <strong>Settings</strong>, <strong>Entire</strong>, or run <code>murmur entire off</code>. murmur takes back what it wrote. A file that is as murmur left it gets its old content back; in a JSON file that changed since, only murmur's keys go back; a Git hook that changed since is named with the lines to remove. What cannot be put back is listed. Checkpoints already made stay.</p>
+<h2 id="the-entire-page">The Entire page<a class="headerlink" href="#the-entire-page" title="Permanent link">&para;</a></h2>
+<p>The dashboard's <strong>Entire</strong> page (<a href="../dashboard/#see-the-reviews-on-entire">Dashboard</a>) shows the open reviews, lists and searches Entire Brain's memories and says whether your agents record and remember. It needs no mode to be turned on, only the <code>entire</code> command and <code>entire login</code>. It runs <code>entire</code> on the computer that runs murmur, with the login that is there.</p>
+<p>It asks only while somebody opens the page, opens a review, or presses <strong>Refresh</strong> or a button, never by a timer. It writes to Entire only when a button is pressed: one press, one request, never a second try. Before it sends a decision it asks once more, and sends nothing when the commit or anything else you saw has changed. Each decision is a line in the dashboard's output: when, who, what, on which review or memory and how it ended, never your words. An answer is used again for a minute, the newest memories for ten, and the list of projects for an hour. It asks for:</p>
+<ul>
+<li>your projects, and which account is signed in;</li>
+<li>the open reviews of each project, and up to 100 of them one by one, in the background: those in progress first, then quiet ones, then dependency updates;</li>
+<li>for a review you open: where its repository is, the changes beneath it, its findings, its memories and the sessions of its branch.</li>
+</ul>
+<p><strong>Memories</strong> asks when you open the tab, search or open one. For the newest it runs <code>entire brain memories tree</code> in each checkout, which Brain does not count as a use of them. A search runs <code>entire brain recall</code> there. Both ask Entire online for the repositories that Brain has connected there (their <code>hosted.json</code>) and that have memories there, which it asks each once; with <code>ENTIRE_BRAIN_NO_EGRESS</code> set nothing is asked online. Opening a memory searches again with its first 300 characters, in the checkout and, when the memory is online, at Entire. For one that is only here, only its id goes to Entire. With <code>ENTIRE_BRAIN_NO_EGRESS</code> set, opening asks Entire nothing: an online memory then shows a link to Entire and no buttons. <strong>Keep</strong>, <strong>Replace</strong> and <strong>Retract</strong> call Entire for the online one and <code>entire brain remember</code> and <code>entire brain memories retract</code> for the one here. What became of a memory is kept for each place. If a Retract or Replace is done in one place and not in the other, the memory says so and offers the other half.</p>
+<p><strong>Agents</strong> runs <code>git log</code> and <code>entire brain memories status</code> in each checkout, <code>entire checkpoint list --outgoing</code> where there are commits, and asks Entire for your last 200 sessions. Brain's status counts the memories without dates and its full list can be large, so murmur keeps one count per repository and day, those of the last 7 days and the newest one from before them, in <code>entire-memories.json</code> in the murmur home.</p>
+<p>For <strong>Waiting checkpoints</strong> it runs <code>entire checkpoint list --outgoing</code> in the checkout on this computer. The answers are kept in memory only, until the dashboard stops.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Claude Code sessions only.</li>

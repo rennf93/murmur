@@ -1555,6 +1555,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#deciding-on-the-entire-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deciding on the Entire page
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-plain-http-does-not-protect" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1802,6 +1813,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#deciding-on-the-entire-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deciding on the Entire page
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-plain-http-does-not-protect" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1908,6 +1930,26 @@
 <td>The words of a search, yours or a session's, and the names of repositories</td>
 </tr>
 <tr>
+<td>The <strong>Entire</strong> page of the dashboard, when somebody opens or refreshes it</td>
+<td>Entire</td>
+<td>Ids and names of repositories, branch names and review numbers</td>
+</tr>
+<tr>
+<td><strong>Memories</strong> on that page: opening the tab, a search, or opening a memory</td>
+<td>Entire, for repositories that have memories online</td>
+<td>The names and ids of repositories, and the words of a search. The first 300 characters of an online memory you open; only the id of one that is here alone</td>
+</tr>
+<tr>
+<td><strong>Keep</strong>, <strong>Replace</strong> or <strong>Retract</strong> on a memory that is online</td>
+<td>Entire</td>
+<td>The decision, the memory's id and, for <strong>Replace</strong>, the new text</td>
+</tr>
+<tr>
+<td>A button on a review or a finding on that page</td>
+<td>Entire</td>
+<td>The decision, the commit it is about, and what you wrote with it</td>
+</tr>
+<tr>
 <td><strong>Entire</strong>, record, with a <code>private</code> or <code>code</code> repository</td>
 <td>The Git repository you picked for its checkpoints</td>
 <td><a href="#recording-with-entire">Checkpoints</a>: whole conversations, file contents included</td>
@@ -1941,6 +1983,8 @@
 <li>A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour). A computer clock set forward by 30 days or more therefore signs every browser out.</li>
 <li>The address, sharing, start with the computer, new codes and signing other browsers out work only from the computer itself.</li>
 </ul>
+<h3 id="deciding-on-the-entire-page">Deciding on the Entire page<a class="headerlink" href="#deciding-on-the-entire-page" title="Permanent link">&para;</a></h3>
+<p>Every signed-in browser, the phone included, can approve and merge, and keep, replace or retract memories, in your name on the <strong>Entire</strong> page, with the <code>entire</code> login of the computer that runs murmur. Signing that browser out, or turning sharing off for another device, ends it. Plain HTTP on the home network does not protect the browser's key (see below), so someone who copied it can do the same. Tailscale encrypts the way in.</p>
 <h3 id="what-plain-http-does-not-protect">What plain HTTP does not protect<a class="headerlink" href="#what-plain-http-does-not-protect" title="Permanent link">&para;</a></h3>
 <p>A browser gives its key to whatever answers at the bookmarked address, and plain HTTP cannot prove who that is. So:</p>
 <ul>

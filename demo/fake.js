@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const start = Date.now();
 const ago = (minutes) => start - minutes * MIN;
-const VERSION = '0.20.0';
+const VERSION = '0.21.0';
 let OWNER = 'sam';
 
 /* ---------- people and groups ---------- */
@@ -501,7 +501,6 @@ const summary = (m) => ({
 const full = (m) => ({ ...summary(m), body: m.body });
 const info = (threadId) => ({ threadId, ...threads.get(threadId), ...shown(threadId) });
 const UNREAD = ['queued', 'sent', 'delivered'];
-const asks = (m) => m.kind !== 'fyi' && m.kind !== 'status';
 const waitsFor = (handle) => messages.filter((m) => m.deliveries.some((d) => d.recipient === handle && UNREAD.includes(d.state)));
 const subject = (threadId) => shown(threadId).label;
 const participants = (list) => [...new Set(list.flatMap((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)]))].sort();
@@ -722,7 +721,7 @@ function snippetOf(m, words, paged, lead = 60) {
 
 function inbox(q) {
   const handle = q.get('handle') || OWNER;
-  const mine = waitsFor(handle).filter((m) => handle === OWNER || asks(m));
+  const mine = waitsFor(handle).filter((m) => handle === OWNER || waitingOn(m).includes(handle));
   const ids = [...new Set(mine.map((m) => m.threadId))];
   return {
     handle,
@@ -758,7 +757,7 @@ function statusOf(p) {
     idleSince: p.presence === 'idle' ? since : null,
     lastActivityAgeMs: p.presence === 'offline' ? at - since : 5000,
     unread: waiting.length,
-    unanswered: waiting.filter((m) => asks(m) && !m.everyone).length,
+    unanswered: waiting.filter((m) => waitingOn(m).includes(p.handle)).length,
     backlog: waiting.filter((m) => !m.everyone && m.deliveries.some((d) => d.recipient === p.handle && UNREAD.includes(d.state) && d.state !== 'delivered')).length,
     archived: p.archived,
     createdAt: ago(30 * 1440),
@@ -786,7 +785,7 @@ function groupList(detail) {
       lastAt: last ? last.createdAt : null,
       last: last ? { sender: last.sender, firstLine: firstLine(last.body).slice(0, 100) } : null,
       week: own.filter((m) => m.createdAt >= Date.now() - 7 * DAY).length,
-      unanswered: messages.filter((m) => asks(m) && !m.everyone && covered.has(m.threadId)).flatMap((m) => m.deliveries).filter((d) => g.members.includes(d.recipient) && UNREAD.includes(d.state)).length,
+      unanswered: messages.filter((m) => covered.has(m.threadId)).flatMap(waitingOn).filter((h) => g.members.includes(h)).length,
       archived: g.members.filter((h) => peer(h).archived).sort(),
       threads: [...threads].filter(([, t]) => t.group === g.name && !t.archived).length,
       waiting: [...covered].filter((id) => !threads.get(id).archived && waitingIn(inThread(id)).length).length,
@@ -1472,6 +1471,220 @@ function phoneWrite(b) {
   return phone;
 }
 
+/* The reviews of the Entire page: invented. `?demo=` picks a state to look at: many, quiet, except, unlooked, held, signed-out,
+   slow, unknown, missing or failed. */
+const DEMO = new URL('http://demo.invalid/' + (window.location?.search ?? '')).searchParams.get('demo');
+// In minutes, as ago() counts.
+const IN_HOUR = 60;
+const IN_DAY = 24 * IN_HOUR;
+// [number, pull request, repository, branch, minutes ago, title, more]
+const OPEN = [
+  [83, 109, 'harbor', 'feat/tides', 9, 'Show the tides on the harbor page', { approval: true, readiness: 'ready', sessions: ['web-builder'] }],
+  [86, 114, 'shop-api', 'feat/retry-limit', 47, 'Retry a failed job three times before it is put aside', { sessions: ['reviewer', 'api-builder'] }],
+  [88, 117, 'shop-api', 'fix/quota-headers', 3 * IN_HOUR, 'Send the quota headers on every answer', { conflict: 'conflicting', sessions: ['test-runner'] }],
+  [84, 110, 'web-app', 'docs/readme', 2 * IN_DAY, 'Say how to start the app', { author: 'grace', readiness: 'none', conflict: 'unknown' }],
+  [61, 77, 'harbor', 'feat/berths', 19 * IN_DAY, 'Reserve a berth for more than one night', {}],
+  [52, 64, 'web-app', 'feat/dark-theme', 33 * IN_DAY, 'A dark theme that follows the system', { conflict: 'conflicting' }],
+  [40, 51, 'shop-api', 'refactor/orders', 61 * IN_DAY, 'Split the orders module by what it does', { readiness: 'none', conflict: 'unknown' }],
+  [90, 120, 'shop-api', 'dependabot/npm/vitest-4', 5 * IN_HOUR, 'Bump vitest from 3.2.4 to 4.0.1', { author: 'dependabot', approval: true }],
+  [71, 93, 'web-app', 'renovate/vite-8', 6 * IN_DAY, 'Update dependency vite to v8', { author: 'renovate', conflict: 'unknown', approval: true }],
+];
+// Merged, so in no list: only its own address shows it.
+const MERGED = [33, 42, 'harbor', 'feat/old-pier', 3 * IN_DAY, 'Show where the old pier was', { sessions: ['web-builder'] }];
+const reviewRow = ([number, pr, repo, branch, minutes, title, more]) => ({ owner: 'ada', repo, number, pr, title, branch, code: true, readiness: 'in_review',
+  conflict: 'clean', at: ago(minutes), author: null, group: /^(dependabot|renovate)\//.test(branch) ? 'updates' : minutes < 14 * IN_DAY ? 'progress' : 'quiet',
+  approval: false, sessions: [], ...more });
+// As many as a busy account has: one in progress, the rest quiet or updates.
+const manyRows = () => Array.from({ length: 63 }, (_, i) => reviewRow(i === 0 ? OPEN[0] : i <= 27
+  ? [200 + i, 300 + i, ['harbor', 'shop-api', 'web-app'][i % 3], 'feat/step-' + i, (15 + i) * IN_DAY, 'Step ' + i + ' of moving the booking screens to the new layout', {}]
+  : [300 + i, 400 + i, 'web-app', 'dependabot/npm/package-' + i, i * IN_HOUR, 'Bump package-' + i + ' from 1.0.' + i + ' to 1.1.0', { author: 'dependabot', approval: i <= 41 }]));
+function reviewRows() {
+  if (DEMO === 'many') return manyRows();
+  const rows = OPEN.map(reviewRow);
+  if (DEMO === 'quiet') return rows.map((r) => ({ ...r, approval: false, sessions: r.sessions.length ? ['web-builder'] : [] }));
+  if (DEMO === 'except') return rows.map((r) => ({ ...r, approval: r.group === 'updates', sessions: [] }));
+  if (DEMO === 'unlooked') return rows.map((r) => ({ ...r, approval: [86, 88, 71].includes(r.number) ? null : false, sessions: [] }));
+  return rows;
+}
+const TROUBLES = { 'signed-out': 'nobody is signed in to Entire on this computer', slow: 'Entire did not answer in 10 s', unknown: 'the answer is not JSON',
+  missing: 'entire was not found on this computer' };
+function asked(q, value) {
+  const at = q.get('again') ? Date.now() : ago(1);
+  if (DEMO === 'held') return { value: null, at: null, asking: true };
+  if (!TROUBLES[DEMO]) return { value, at, asking: false };
+  // What was answered before stays, except where nothing ever was.
+  const kept = DEMO === 'signed-out' || DEMO === 'slow';
+  return { value: kept ? value : null, at: kept ? ago(25) : null, asking: false, trouble: { why: DEMO, text: TROUBLES[DEMO] } };
+}
+// Merged ones leave the list, and an approved one no longer waits.
+const openRows = () => reviewRows().filter((r) => !decided[r.number]?.merged).map((r) => (decided[r.number]?.approved ? { ...r, approval: false } : r));
+const demoReviews = (q) => ({ ...asked(q, { rows: openRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] }), noEgress: DEMO === 'noegress' });
+const gate = (key, state, says, more) => ({ key, state, blocking: true, says, ...more });
+// What the account may do with each, in Entire's word; every other review offers nothing.
+const MAY = { 83: ['approve', 'request'], 84: ['merge', 'request'], 61: ['merge'], 40: ['ready'], 52: ['approve'], 71: ['approve'], 90: ['approve'] };
+// What the owner has decided in this demo, by number.
+const decided = {};
+function afterDecisions(v) {
+  const d = decided[v.number];
+  if (!d) return v;
+  const gates = v.gates.map((g) => (g.key === 'approvals' && d.approved !== undefined ? { ...g, state: d.approved ? 'passed' : 'waiting',
+    says: d.approved ? 'Approved.' : 'One approval is still missing.', done: d.approved ? 1 : 0, by: d.approved ? [{ login: 'renn', you: true }] : [] } : g));
+  const stop = d.approved && v.stop?.key === 'approvals' ? null : v.stop;
+  const may = d.approved === undefined ? v.may : { ...v.may, approve: !d.approved, withdraw: d.approved, merge: d.approved && !stop };
+  const left = d.merged ? { memories: true } : d.ready ? { ...may, ready: false } : may;
+  return { ...v, gates, stop, may: left, draft: v.draft && !d.ready, status: d.merged ? 'merged' : v.status,
+    findings: { list: v.findings.list.map((f) => ({ ...f, status: d[f.id] ?? f.status })) } };
+}
+/** 52 has moved since it was looked at, 71 does not answer, 90 is never answered at all. */
+function demoAct(_q, b) {
+  // `at` is older than every answer of this demo, so the next one frees the buttons.
+  if (b.number === 52) return { at: 0, ok: false, why: 'moved', head: '1a2b3c4' + '0'.repeat(33), text: 'the branch moved' };
+  if (b.number === 71) return { at: 0, ok: false, why: 'slow', text: 'Entire did not answer in 30 s', unsure: true };
+  if (b.number === 90) return new Promise(() => {});
+  const d = decided[b.number] ??= {};
+  d.at = Date.now();
+  if (b.finding) d[b.finding] = { resolve: 'resolved', dismiss: 'dismissed', reopen: 'open' }[b.do];
+  else if (b.do === 'approve' || b.do === 'withdraw') d.approved = b.do === 'approve';
+  else if (b.do === 'ready') d.ready = true;
+  else if (b.do === 'merge') d.merged = true;
+  const told = b.finding ? {} : { told: 'web-builder' };
+  return { at: 0, ok: true, ...(b.do === 'merge' ? { into: b.seen.into } : {}), ...told };
+}
+// Number 83 has something in every part, 84 nothing anywhere.
+function demoDetail(r) {
+  const full = r.number === 83;
+  const none = r.number === 84;
+  const gates = none ? [] : [
+    gate('approvals', full ? 'waiting' : 'passed', full ? 'One approval is still missing.' : 'Approved.',
+      { done: full ? 0 : 1, of: 1, by: full ? [] : [{ login: 'grace', you: false }] }),
+    gate('findings', 'passed', 'No open finding blocks the merge.'),
+    gate('checks', 'passed', 'Every required check passed.', { done: 14, of: 14 }),
+    gate('up_to_date', 'skipped', 'Not asked for on this branch.', { blocking: false }),
+  ];
+  const merged = r.number === MERGED[0];
+  const draft = r.number === 40;
+  const stop = draft ? { why: 'draft' } : r.conflict === 'conflicting' ? { why: 'conflict' } : full ? { why: 'gate', key: 'approvals' } : null;
+  const may = (what) => !merged && (MAY[r.number] ?? []).includes(what);
+  const list = (items) => ({ list: full ? items : [] });
+  return {
+    owner: r.owner, repo: r.repo, repoId: '01HZ0000000000000000000050', region: 'us', number: r.number, pr: r.pr, title: r.title, branch: r.branch, base: 'main',
+    into: r.number === 61 ? 'release/2.4' : 'main', auto: r.number === 86, status: merged ? 'merged' : 'open', head: 'ed5bebe' + String(r.number).padStart(33, '0'), draft,
+    conflict: r.conflict, stop, github: null, gates,
+    may: { approve: may('approve'), withdraw: false, request: may('request'), ready: may('ready'), merge: may('merge'), memories: true }, past: r.number === 88,
+    url: 'https://entire.com/gh/ada/' + r.repo + '/trails/' + r.number,
+    beneath: r.number === 61 ? [{ number: 60, pr: 76, title: 'Berth sizes' }] : [],
+    findings: list([{ id: '01HZ0000000000000000000071', review: '01HZ0000000000000000000072', text: 'The table of tides is read again for every row.',
+      severity: 'medium', file: 'src/tides.ts', line: 42, status: 'resolved', reason: 'Read once now.', by: 'Code review' },
+    { id: '01HZ0000000000000000000073', review: '01HZ0000000000000000000072', text: 'A harbor without a zone shows UTC and does not say so.',
+      severity: 'low', file: 'src/tides.ts', line: 61, status: 'open', reason: null, by: 'Code review' }]),
+    memories: list(brainDemo.memories.slice(0, 1).map((m) => ({ ...bare(m), repo: r.owner + '/' + r.repo }))),
+    made: none ? { list: [] } : { list: r.sessions.map((handle) => ({ handle, name: handle, commits: 11 })) },
+    commits: none ? 0 : 11,
+    threads: full ? [{ threadId: threadStarting('Which retry limit'), label: 'Job queue retries: three or five' }] : [],
+    waiting: full ? 11 : 0, upload: 'automatic',
+  };
+}
+function demoReview(q) {
+  const row = [...reviewRows(), ...[...OPEN, MERGED].map(reviewRow)].find((r) => r.repo === q.get('repo') && r.number === Number(q.get('number')));
+  if (!row && !TROUBLES[DEMO]) return { value: null, at: null, asking: false, trouble: { why: 'refused', text: 'not found' } };
+  const answer = asked(q, row ? afterDecisions(demoDetail(row)) : null);
+  return decided[row?.number]?.at ? { ...answer, at: decided[row.number].at } : answer;
+}
+
+/* The memories and agents of the Entire page: invented. `?demo=` as above, and nobrain, noegress, unset, long or none. */
+const factId = (n) => 'fact:' + String(n).padStart(24, '0');
+// A commit of the review 109, so a memory leads to it and the session page names its review.
+commits.push({ repo: 'ada/harbor', sha: sha('7ad3c9e1b4'), title: 'Keep tide times in UTC', at: ago(50), branch: 'feat/tides', files: ['src/tides.ts'],
+  filesTotal: 1, checkpoint: 'a1b2c3d4e5f9', sessions: ['web-builder'], fresh: 8200, cached: 64000, earlier: 0, threads: [], verdicts: [] });
+// Apart from `entire`: the settings answer with all of that. What a decision changed goes from page to page with it.
+const brainDemo = {};
+// [n, repository, kind, minutes ago, text, more]
+brainDemo.memories ??= [
+  [1, 'harbor', 'invariant', 3 * IN_HOUR, 'Tide times are stored in UTC and shown in the harbor\'s own zone.', { here: true, online: true, commit: true }],
+  [2, 'harbor', 'gotcha', 2 * IN_DAY, 'The tide table is cached for an hour: a change of the source shows late unless the cache is dropped.', { here: true }],
+  [3, 'harbor', 'decision', 5 * IN_DAY, 'Berths are reserved by the night, never by the hour.', { online: true }],
+  [4, 'shop-api', 'decision', 6 * IN_DAY, 'A failed job is retried three times, then put aside for a person.', { here: true, online: true }],
+  [5, 'shop-api', 'decision', 20 * IN_DAY, 'A failed job is retried twice, then put aside.', { here: true, online: true, status: 'superseded', next: factId(4) }],
+  [6, 'shop-api', 'decision', 40 * IN_DAY, 'A failed job is retried once and then dropped.', { here: true, status: 'superseded', next: factId(5) }],
+  [7, 'shop-api', 'gotcha', 8 * IN_DAY, 'The quota headers are missing on answers that the cache gives.', { here: true, online: true, stuck: true }],
+  [8, 'web-app', 'preference', 9 * IN_DAY, 'Buttons say what they do in one word where one word is enough.', { online: true, kept: true }],
+  [9, 'web-app', 'convention', 12 * IN_DAY, 'Every screen has one primary button at most.', { here: true }],
+  [10, 'web-app', 'gotcha', 30 * IN_DAY, 'The dark theme reads the system setting only when the page loads.', { here: true, status: 'retracted' }],
+  [11, 'docs-site', 'convention', 14 * IN_DAY, 'A guide starts with what the reader wants to do, not with how the tool is built.', { here: true }],
+  [12, 'docs-site', 'invariant', 15 * IN_DAY, 'Every page of the docs builds without a warning.', { here: true, online: true }],
+  [13, 'harbor', 'convention', 11 * IN_DAY, 'Boats longer than 20 metres call ahead.', { here: true }],
+  [14, 'harbor', 'preference', 16 * IN_DAY, 'Prices are shown with tax.', { here: true, online: true }],
+].map(([n, repo, kind, minutes, text, more]) => ({ id: factId(n), repo: 'ada/' + repo, text, kind, at: ago(minutes), status: 'active', next: null,
+  kept: false, here: false, online: false, stillHere: false, rewritten: false, ...more, session: more.commit ? 'demo-session-0' : null, commit: more.commit ? sha('7ad3c9e1b4') : null }));
+const memoryNow = () => (DEMO === 'long' ? [{ ...brainDemo.memories[0], id: factId(90), text: 'A rule of the harbor, said at length. '.repeat(105) },
+  { ...brainDemo.memories[1], id: factId(91), text: 'w'.repeat(300) }, ...brainDemo.memories] : brainDemo.memories);
+const bare = ({ stuck: _stuck, ...m }) => m;
+function demoMemories(q) {
+  const words = (q.get('q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const newest = !words.length;
+  const rows = DEMO === 'none' ? [] : memoryNow().filter((m) => (newest || words.some((w) => w === 'a' || m.text.toLowerCase().includes(w)))
+    && (!q.get('repo') || m.repo === q.get('repo')) && (!q.get('kind') || m.kind === q.get('kind')) && (q.get('all') || m.status === 'active' || m.stillHere));
+  // As murmur does it: without words the 3 newest of each repository, or the 50 of the one that is chosen.
+  if (newest) rows.sort((a, b) => b.at - a.at);
+  const names = [...new Set(rows.map((m) => m.repo))];
+  const given = !newest || q.get('repo') ? rows : names.flatMap((repo) => rows.filter((m) => m.repo === repo).slice(0, 3));
+  const counts = newest ? Object.fromEntries(names.map((repo) => [repo, rows.filter((m) => m.repo === repo && m.here).length])) : {};
+  const failed = DEMO === 'failed' ? ['ada/web-app', 'ada/docs-site', 'ada/juno'].map((repo) => ({ repo, where: 'online', text: 'Forbidden' })) : [];
+  const answer = asked(q.get('again') ? q : new URLSearchParams(), { q: q.get('q') ?? '', rows: given.map(bare), counts, failed, brain: DEMO !== 'nobrain',
+    asked: { here: DEMO === 'nobrain' ? 0 : 4, online: 3 }, noEgress: DEMO === 'noegress', kinds: ['convention', 'decision', 'gotcha', 'invariant', 'preference'] });
+  return DEMO === 'asking' ? { ...answer, asking: true } : answer;
+}
+function demoMemory(q) {
+  const all = memoryNow();
+  const memory = all.find((m) => m.id === q.get('id'));
+  if (!memory) return { value: null, at: null, asking: false, trouble: { why: 'unknown', text: 'search for this memory again' } };
+  const newer = [];
+  for (let m = memory; m?.next; ) { m = all.find((o) => o.id === m.next); if (m) newer.push(bare(m)); }
+  const older = [];
+  for (let m = memory; m; ) { m = all.find((o) => o.next === m.id); if (m) older.push(bare(m)); }
+  return { value: { memory: bare(memory), newer, older, unsure: ['unsure', 'noegress'].includes(DEMO) ? ['online'] : [], noEgress: DEMO === 'noegress', title: memory.commit ? 'Keep tide times in UTC' : null,
+    handle: memory.commit ? 'web-builder' : null, review: memory.commit ? { owner: 'ada', repo: 'harbor', number: 83, pr: 109, title: OPEN[0][5] } : null },
+  at: q.get('again') ? Date.now() : ago(1), asking: false };
+}
+function demoDecide(b) {
+  const memory = brainDemo.memories.find((m) => m.id === b.id);
+  if (!memory) return { ok: false, why: 'unknown', text: 'search for this memory again' };
+  if (b.do === 'keep') memory.kept = true;
+  else if (b.do === 'replace') {
+    const next = { ...memory, id: factId(100 + brainDemo.memories.length), text: b.text, at: Date.now(), kept: false, stuck: false };
+    brainDemo.memories.splice(brainDemo.memories.indexOf(memory), 0, next);
+    Object.assign(memory, { status: b.at.includes('online') ? 'superseded' : 'retracted', next: b.at.includes('online') ? next.id : null });
+  } else {
+    memory.status = 'retracted';
+    // A stuck one is refused twice: with both places, and when the other half is tried alone.
+    const busy = { ok: false, why: 'refused', text: 'Brain is busy with another run' };
+    if (memory.stuck && b.at.length > 1) {
+      memory.stillHere = true;
+      return { ...busy, half: 'online' };
+    }
+    if (memory.stuck) {
+      memory.stuck = false;
+      return busy;
+    }
+    memory.stillHere = false;
+  }
+  return { ok: true };
+}
+// [repository, commits, recorded, waiting, new memories, since, Brain asked minutes ago, marks]; docs-site keeps its checkpoints here.
+const demoRepos = () => [['harbor', 40, 31, 0, 12, null, 8, ['checkpoints']], ['shop-api', 58, 57, 24, 6, null, 50, ['waiting']],
+  ['web-app', 9, 9, 0, 0, null, null, ['memories']], ['docs-site', 7, 7, 43, 2, ago(3 * IN_DAY), 2 * IN_DAY, []],
+  ...(DEMO === 'unset' ? [['sandbox', 6, 0, null, 1, null, 90, ['setup']]] : [])]
+  .map(([repo, made, recorded, waiting, added, since, minutes, marks]) => ({ repo: 'ada/' + repo, commits: made, recorded, waiting,
+    upload: waiting === null ? null : repo === 'docs-site' ? 'off' : 'automatic',
+    memories: { added, since: since === null ? null : new Date(since).toISOString().slice(0, 10) }, asked: minutes === null ? null : ago(minutes), marks }));
+const demoSessions = () => Array.from({ length: 25 }, (_, i) => ({ id: 'demo-session-' + i,
+  handle: ['web-builder', 'api-builder', 'reviewer'][i] ?? null,
+  name: ['Tides on the harbor page', 'Retry limit', 'Review before the merge', 'Sort the guides', 'A quieter dark theme'][i % 5],
+  agent: i % 3 ? 'Claude Code' : 'Codex', at: ago((i + 1) * 5 * IN_HOUR),
+  repos: i === 1 ? Array.from({ length: 10 }, (_, n) => 'ada/service-' + (n + 1)) : [['ada/harbor', 'ada/shop-api', 'ada/web-app'][i % 3]] }));
+const demoAgents = (q) => asked(q, { repos: DEMO === 'none' ? [] : demoRepos(), sessions: DEMO === 'nosessions' ? null : demoSessions(), brain: DEMO !== 'nobrain',
+  failed: DEMO === 'nosessions' ? [{ repo: '', text: 'Forbidden' }] : [] });
+
 /* ---------- the routes ---------- */
 
 const ROUTES = {
@@ -1504,6 +1717,13 @@ const ROUTES = {
   'POST /api/handoff/summary': (_q, b) => handoffSummary(b),
   'POST /api/work': (_q, b) => workWrite(b),
   'GET /api/entire': entireView,
+  'GET /api/entire/reviews': demoReviews,
+  'GET /api/entire/review': demoReview,
+  'GET /api/entire/memories': demoMemories,
+  'GET /api/entire/memory': demoMemory,
+  'GET /api/entire/agents': demoAgents,
+  // A millisecond back: the read after a decision must count as newer than it.
+  'POST /api/entire/act': (q, b) => (b.id ? { ...demoDecide(b), at: Date.now() - 1 } : demoAct(q, b)),
   'POST /api/entire/look': entireLook,
   'POST /api/entire/plan': (_q, b) => ({ writes: entireWrites(entireChecked(b)) }),
   'POST /api/entire': (_q, b) => entireWrite(b),
@@ -1600,7 +1820,7 @@ window.fetch = async (path, o = {}) => {
     need(route, 'unknown message type: ' + url.pathname.slice(5));
     if (o.method === 'POST') window.murmurTags ??= await import('./tags.js');
     if (url.pathname === '/api/handoff') window.murmurHandoff ??= await import('./handoff-text.js');
-    const out = route(url.searchParams, o.body ? JSON.parse(o.body) : {});
+    const out = await route(url.searchParams, o.body ? JSON.parse(o.body) : {});
     if (o.method === 'POST') save();
     return answer(200, out);
   } catch (e) {
@@ -1680,7 +1900,7 @@ setInterval(tell, 7000);
 
 // Every page of the dashboard is a document of its own, so what happened is put away and read back by the next.
 function save() {
-  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, entire, commits, points };
+  const state = { messages, threads: [...threads], nextMessage, nextThread, peers, groups, refused, paused, answered, told, due, access, browsers, assistant, work, entire, brainDemo, decided, commits, points };
   try {
     tab.setItem('demo-state', JSON.stringify(state));
   } catch (_) { /* full: the next page starts over */ }
@@ -1700,6 +1920,8 @@ if (saved) {
   Object.assign(assistant, saved.assistant);
   Object.assign(work, saved.work);
   Object.assign(entire, saved.entire);
+  Object.assign(brainDemo, saved.brainDemo);
+  Object.assign(decided, saved.decided);
   commits.splice(0, commits.length, ...saved.commits);
   Object.assign(points, saved.points);
   ({ nextMessage, nextThread, answered, told, browsers, due } = saved);

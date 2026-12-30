@@ -20,6 +20,7 @@ import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
 import { givenName } from '../thread-name.js';
 import { commitsCard } from '../commits.js';
+import { entireLine } from '../entire-line-view.js';
 import { openHandoff } from '../handoff-window.js';
 
 const WARN = 150; // waiting messages from which the page says what happens at the cap
@@ -168,8 +169,8 @@ function paintWaiting(p) {
     if (!waiting) return [full, skRow(), skRow()];
     if (waiting.old) return h('p', { class: 'panel-b note-l', text: OLD });
     if (waiting.error) return [full, h('p', { class: 'panel-b muted', text: waiting.error })];
-    if (!rows.length) return [full, none(p.backlog > 0 ? 'Nothing needs an answer. ' + plural(p.backlog, 'notice is', 'notices are') + ' waiting for it.'
-      : 'Nothing is waiting for this session.')];
+    if (!rows.length) return [full, none('Nothing waits for its answer.'
+      + (p.unread > 0 ? ' ' + plural(p.unread, 'message', 'messages') + ' it has not marked as read.' : ''))];
     return [full, ...rows.slice(0, one.more).map((m) => h('div', { class: 'att' }, avatar(m.sender),
       h('div', { class: 'att-t' }, h('b', { text: m.firstLine || '(no text)' }),
         h('small', null, nameLink(m.sender), ', ', timeEl(m.createdAt))),
@@ -294,7 +295,7 @@ function paintThreads(p) {
 }
 
 function paintCommits(name) {
-  draw(nodes.commits.body, 'commits ' + name, () => commitsCard({ session: name }, nodes.commits.count));
+  draw(nodes.commits.body, 'commits ' + name, () => [entireLine({ session: name }), commitsCard({ session: name }, nodes.commits.count)]);
   draw(nodes.commits.act, 'commits ' + name, () => downloadBtn('the commits of this session', TABLE, (read, ctx) => read.commits(ctx, { session: name })));
 }
 function paintSession(error) {

@@ -171,7 +171,7 @@ function paintQueued(a) {
 function paintMachines(a) {
   const { machines } = parts.panels;
   machines.count.textContent = fmtN(a.machines.length);
-  draw(machines.body, JSON.stringify([a.machines.map((m) => [m, m.heardAt && ago(m.heardAt)]),
+  draw(machines.body, JSON.stringify([a.machines.map((m) => ({ ...m, heardAt: heard(m) })),
     state.peers.map((p) => [p.handle, p.machine, p.presence])]), () => a.machines.map(machineRow));
 }
 /** Broker away, or of another version: what to run, above everything. */

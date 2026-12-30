@@ -47,6 +47,11 @@ export function connectSSE() {
     if (state.thread && m.threadId === state.thread.id) showEdit(m);
     streamRound();
   });
+  es.addEventListener('entire', (ev) => {
+    let m;
+    try { m = JSON.parse(ev.data); } catch (_) { return; }
+    redraw('entire', m.part);
+  });
   es.onerror = () => {
     setStale(true);
     setConn('retry');

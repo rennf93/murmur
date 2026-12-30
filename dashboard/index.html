@@ -1259,6 +1259,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#see-the-reviews-on-entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See the reviews on Entire
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="See the reviews on Entire">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#memories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memories
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#addresses-tabs-and-back" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2285,6 +2324,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#see-the-reviews-on-entire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        See the reviews on Entire
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="See the reviews on Entire">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#memories" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memories
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#agents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Agents
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#addresses-tabs-and-back" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2754,7 +2832,7 @@
 <p><strong>Table</strong> and <strong>Cards</strong> change how the list is shown. Both have the tick box and the menu of each session, and the browser remembers your choice.</p>
 <p><img alt="The Sessions page" src="../assets/dashboard/sessions-light.webp#only-light" />
 <img alt="The Sessions page" src="../assets/dashboard/sessions-dark.webp#only-dark" /></p>
-<p>Click a session for its page: what waits for it, its details, groups and threads. <strong>Session ID</strong> is the CLI's own, with a button that copies it. <strong>Compacted</strong> says how often its context window was compacted, that is, the older part replaced by a summary, and <strong>Context</strong> how many tokens it held at its newest answer; each is left out where it is not known. <strong>Direct channel</strong>, where it has one, opens what only you and it wrote.</p>
+<p>Click a session for its page: what waits for it, its details, groups and threads. <strong>Session ID</strong> is the CLI's own, with a button that copies it. <strong>Compacted</strong> says how often its context window was compacted, that is, the older part replaced by a summary, and <strong>Context</strong> how many tokens it held at its newest answer; each is left out where it is not known, as <strong>Context</strong> is between a compaction and the next answer. <strong>Direct channel</strong>, where it has one, opens what only you and it wrote.</p>
 <ul>
 <li><strong>Rename</strong> gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.</li>
 <li><strong>Change</strong>, beside <strong>Role</strong>, says what it is for.</li>
@@ -2802,9 +2880,38 @@
 <p>When the broker is not running, the page says since when it noticed and shows the command to start it.</p>
 <p><img alt="The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages" src="../assets/dashboard/health-light.webp#only-light" />
 <img alt="The Health page: the broker, who waits on whom, sessions close to a limit, machines and refused messages" src="../assets/dashboard/health-dark.webp#only-dark" /></p>
+<h2 id="see-the-reviews-on-entire">See the reviews on Entire<a class="headerlink" href="#see-the-reviews-on-entire" title="Permanent link">&para;</a></h2>
+<p><strong>Entire</strong> (<code>g</code> then <code>e</code>; on a phone under <strong>More</strong>) is in the rail while the <code>entire</code> command is found on the computer that runs murmur. Installing it needs no restart, only a reload of the page. Its tabs are <strong>Reviews</strong>, the open reviews of your Entire projects, which you can decide on there, <a href="#memories"><strong>Memories</strong></a> and <a href="#agents"><strong>Agents</strong></a>.</p>
+<p><img alt="The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread" src="../assets/dashboard/entire-reviews-light.webp#only-light" />
+<img alt="The Reviews tab: the list with what needs you on top, and beside it one review with what stops its merge, Approve and Request changes, the gates, two findings, a memory, the session that made it and a thread" src="../assets/dashboard/entire-reviews-dark.webp#only-dark" /></p>
+<p><strong>Needs you</strong>, on top, lists a review, in progress or quiet, where an approval is all that is missing (<strong>Waits for your approval</strong>) or whose session's message waits for you (<strong>… asks you</strong>, which opens that message; the review says its first line). The number on <strong>Reviews</strong> counts these. Dependency updates never go there: their heading says how many wait for your approval, and those stand first in it. When only they wait, the page says <strong>Nothing needs you, except …</strong>, and pressing the words opens them.</p>
+<p>Every open review is looked at in the background, those in progress first, then quiet ones, then updates, at most 100. Until all were, <strong>Nothing needs you</strong> is not said; a line says how many are still being looked at or could not be.</p>
+<p>The others stand in <strong>In progress</strong> (active in the last 14 days), <strong>Quiet for two weeks or more</strong> and <strong>Dependency updates</strong> (a <code>dependabot/</code> or <code>renovate/</code> branch), the last two shut at first. The search field looks at titles, repositories and numbers of what is loaded, and opens a shut group that has a hit. A review's number is the pull request's; Entire's own is in the tooltip. A row has one label at most: what waits for you, else <strong>Conflict</strong>, else <strong>Ready</strong>.</p>
+<p>Choose a row to see the review: what stops the merge, the link to it on entire.com, the gates (only while it is open), the findings, the memories, the sessions that made it, the threads that name its commits and its checkpoints that are not uploaded yet, which never hold a merge back. From 1,280 px wide it opens beside the list, below that on its own with <strong>All reviews</strong> to go back.</p>
+<p>The buttons under that first box are those Entire allows this account: <strong>Approve</strong>, <strong>Withdraw approval</strong>, <strong>Request changes</strong>, <strong>Mark ready</strong> and <strong>Merge</strong>. Each opens a window that says what it will do, with the pull request's number, the title and the commit, and, for <strong>Merge</strong>, the branch it lands on and every change merged with it. <strong>Request changes</strong> asks what has to change. A finding has <strong>Answer</strong>, with <strong>Resolve</strong> and <strong>Dismiss</strong> and an optional reason, and a closed one has <strong>Reopen</strong>.</p>
+<p>If the branch or anything else you saw changed in the meantime, nothing is decided and the page says so. When Entire does not answer, the page says that it may have done it, and asks again before a button works. What you typed under <strong>Request changes</strong> stays until it is sent. The session that made the change gets a message about a decision on a review, where murmur knows it. Where Entire merges a review by itself once its gates pass, approve and merge it on entire.com. Merging past a gate is only a link there.</p>
+<p><strong>Refresh</strong> asks Entire again. When that fails, the last answer stays and a line says why. What is asked, and when, is in <a href="../entire/#the-entire-page">Record sessions with Entire</a>.</p>
+<h3 id="memories">Memories<a class="headerlink" href="#memories" title="Permanent link">&para;</a></h3>
+<p><strong>Memories</strong> shows what Entire Brain has written down, in the checkouts on this computer that sessions worked in and online, for repositories that have memories there. It opens by repository, the one with the newest memory first: how many it has on this computer, its 3 newest, and <strong>Show more</strong> for its 50 newest. One field searches all repositories, asked when you press Enter; the address keeps the search, so Back and a reload bring it back, and an empty field brings the newest back. Filter by repository or kind, or add <strong>Also replaced and retracted</strong>, with or without a search. Later answers go to their repository, and an opened memory stays open and in view. A line says how far it was looked, what could not be asked, and that with <code>ENTIRE_BRAIN_NO_EGRESS</code> set only this computer is asked. A memory retracted or replaced online that this computer still uses says so (<strong>Retracted online</strong>, <strong>Replaced online</strong>). After a Retract or Replace that reached only one place, the opened memory offers the other half: <strong>Retract on this computer</strong> or <strong>Retract the old one</strong>.</p>
+<p><img alt="The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract" src="../assets/dashboard/entire-memories-light.webp#only-light" />
+<img alt="The Memories tab: a search with replaced and retracted memories struck through, and one memory opened with its commit, session and review and the buttons Keep, Replace and Retract" src="../assets/dashboard/entire-memories-dark.webp#only-dark" /></p>
+<p>A row has the text, its kind and repository, whether it is here, online or both, and its date; one that was replaced or retracted is struck through and says so. Press it for its commit, session and review, for what replaced it and what it replaced, and for the buttons on an active one:</p>
+<ul>
+<li><strong>Keep</strong> marks an online memory as looked at. No window.</li>
+<li><strong>Replace</strong> takes a new text of at most 16 KB, and works once it differs. Online, this computer follows at Brain's next sync, which murmur never starts. A memory that is only here gets a new one and the old one is retracted, with no link between the two. Cancel keeps what you typed.</li>
+<li><strong>Retract</strong> takes it out of use in the places the window names. This cannot be undone; it stays readable.</li>
+</ul>
+<p>There are no buttons while a place it may be in could not be looked at. When one half of a decision fails, the row says which is done and offers the other alone. When Entire does not answer, the row says it may have done it, and asks for the memory again before a button works.</p>
+<p>A search on this computer counts in Brain as a use, as an agent's does.</p>
+<h3 id="agents">Agents<a class="headerlink" href="#agents" title="Permanent link">&para;</a></h3>
+<p><strong>Agents</strong> says whether the agents record and remember. A table has each repository with commits of yours in the last 7 days: <strong>Commits</strong>, <strong>With checkpoint</strong>, <strong>Waiting</strong> (checkpoints the next <code>git push</code> sends, or <code>entire checkpoint push --all</code> where you upload by hand; <strong>kept here</strong> where uploading is off), <strong>New memories</strong> (with <strong>since</strong> a day while murmur has not counted for 7 days) and <strong>Brain asked</strong>. What cannot be said reads <strong>not known</strong>. A cell is marked, with a sentence below, when under 90% of the commits have a checkpoint (it says so where Entire is not set up in the project, and <strong>Waiting</strong> is then a <code>-</code>), more than 20 wait, or there are commits and no new memory in 7 days. Below are the sessions Entire has of the last 30 days, 20 at first.</p>
+<p><img alt="The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days" src="../assets/dashboard/entire-agents-light.webp#only-light" />
+<img alt="The Agents tab: a table of four repositories, three of them marked with a sentence that says why, and below it the sessions of the last 30 days" src="../assets/dashboard/entire-agents-dark.webp#only-dark" /></p>
+<p>A commit's window and a session's page also name a review of their branch, with a link, once the Entire page has loaded the reviews in that browser tab. They ask Entire nothing.</p>
 <h2 id="addresses-tabs-and-back">Addresses, tabs and Back<a class="headerlink" href="#addresses-tabs-and-back" title="Permanent link">&para;</a></h2>
 <p>A message has its own address, <code>/chat/t12/m34</code>, and an open conversation <code>/chat/t12/c33</code>, by its first message. Reload, Back, a copied link and a search result open the same place.</p>
-<p>Every page has an ordinary address: Overview, Map, Search, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with <code>#/</code> in it still leads to the right place.</p>
+<p>A review on the Entire page is <code>/entire/review/&lt;owner&gt;/&lt;repository&gt;/&lt;number&gt;</code>, with Entire's number; its other tabs are <code>/entire/memories</code> and <code>/entire/agents</code>.</p>
+<p>Every page has an ordinary address: Overview, Map, Search, Entire, Health, Usage, Chat, a thread, Groups, each tab of a group, Sessions, a session and Settings. Bookmark it, send it to someone signed in to the same dashboard, or use Back and Forward. To open something in a new tab, Cmd-click it (Ctrl-click outside macOS) or click it with the middle button. In Chat, a thread picked from the list opens beside it, and Back returns to the one before. An old address with <code>#/</code> in it still leads to the right place.</p>
 <p>The address also holds how a page is shown, so a reload, Back and a copied link show the same:</p>
 <table>
 <thead>
@@ -2896,11 +3003,13 @@
 <p><img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-light.webp#only-light" />
 <img alt="Settings, Access: the address, sharing, start with the computer and the signed-in browsers" src="../assets/dashboard/settings-access-dark.webp#only-dark" /></p>
 <h2 id="use-it-on-a-phone">Use it on a phone<a class="headerlink" href="#use-it-on-a-phone" title="Permanent link">&para;</a></h2>
-<p>Sign in as on any other device. <strong>Overview</strong>, <strong>Chat</strong>, <strong>Groups</strong>, <strong>Sessions</strong> and <strong>More</strong> (<strong>Map</strong>, <strong>Search</strong>, <strong>Usage</strong>, <strong>Health</strong>, <strong>Settings</strong>) are in a bar at the bottom, and Chat shows the list or one thread at a time: <strong>Back to threads</strong> returns to the list, whose <strong>People</strong> tab shows people and groups. The <strong>+</strong> button is <strong>New message</strong>.</p>
+<p>Sign in as on any other device. <strong>Overview</strong>, <strong>Chat</strong>, <strong>Groups</strong>, <strong>Sessions</strong> and <strong>More</strong> (<strong>Map</strong>, <strong>Search</strong>, <strong>Entire</strong>, <strong>Usage</strong>, <strong>Health</strong>, <strong>Settings</strong>) are in a bar at the bottom, and Chat shows the list or one thread at a time: <strong>Back to threads</strong> returns to the list, whose <strong>People</strong> tab shows people and groups. The <strong>+</strong> button is <strong>New message</strong>.</p>
 <p><img alt="A group conversation on a phone" src="../assets/dashboard/phone-chat-light.webp#only-light" width="390" />
 <img alt="A group conversation on a phone" src="../assets/dashboard/phone-chat-dark.webp#only-dark" width="390" />
 <img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-light.webp#only-light" width="390" />
-<img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-dark.webp#only-dark" width="390" /></p>
+<img alt="Overview on a phone: four numbers and what needs you, with the bar of pages at the bottom" src="../assets/dashboard/phone-overview-dark.webp#only-dark" width="390" />
+<img alt="A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding" src="../assets/dashboard/phone-entire-light.webp#only-light" width="390" />
+<img alt="A review on a phone: what stops the merge with the buttons Approve and Request changes, the gates and the first finding" src="../assets/dashboard/phone-entire-dark.webp#only-dark" width="390" /></p>
 <h2 id="tooltips">Tooltips<a class="headerlink" href="#tooltips" title="Permanent link">&para;</a></h2>
 <p>Rest the pointer on a button, a link, a number, a badge or a part of a chart, and a short line says what it is: what a press does and its key, the exact figure behind a shortened one, the full time of a time, or the whole of a cut name. It comes after a third of a second, at once on the next one, and it stays while the pointer is on it, so you can select its words; the one of a chart bar lets the pointer through to the other days. Moving there with Tab shows it too, and Escape closes it and nothing else. On a touch screen, hold a button, or a number or badge in a tile or row that opens something, to read it without pressing it; tap a number or a badge anywhere else.</p>
 <h2 id="keyboard">Keyboard<a class="headerlink" href="#keyboard" title="Permanent link">&para;</a></h2>

@@ -14,6 +14,8 @@ export const settings = () => ROOT + 'settings';
 export const overview = () => ROOT + 'overview';
 export const usage = () => ROOT + 'usage';
 export const health = () => ROOT + 'health';
+export const entire = (tab) => ROOT + 'entire' + (tab ? '/' + tab : '');
+export const review = (owner, repo, number) => ROOT + 'entire/review/' + [owner, repo, number].map(encodeURIComponent).join('/');
 /** The map; `at` is what it opens on: a session's handle, `@group` or `t12`. */
 export const map = (at) => ROOT + 'map' + (at ? '/' + at : '');
 export const search = (q) => withAsked(ROOT + 'search', { q });
@@ -35,7 +37,7 @@ export function where() {
 }
 /** Where the address `/` goes: a sign-in code comes along, an address of the old form goes to its new one. */
 export function forwardTo(hash, last) {
-  const known = ['chat', 'groups', 'sessions', 'usage', 'health', 'settings', 'map', 'search'].includes(last);
+  const known = ['chat', 'groups', 'sessions', 'entire', 'usage', 'health', 'settings', 'map', 'search'].includes(last);
   const page = known ? ROOT + last : overview();
   if (hash.startsWith('#/') && hash.length > 2) {
     // Whoever made the link wrote the rest: `//host` and `\host` would leave for that site.
