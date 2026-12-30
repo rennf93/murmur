@@ -243,8 +243,8 @@ const KEYED = panels(`const list = () => wide('#fold-list');
   await is('the usual list again', list, usual);
   key('.edge-list', 'Enter');
   await is('the widest list', list, Math.min(40 * rem, innerWidth * 0.36));
-  const said = $('.edge-list').getAttribute('aria-valuenow');
-  if (Math.abs(said - list() / rem) > 1) throw new Error('the handle says ' + said);`);
+  // Said after the frame that drew it.
+  await is('what the handle says', () => $('.edge-list').getAttribute('aria-valuenow') * rem, Math.round(list() / rem) * rem);`);
 const usualIs = (s, name) => panels(`await is('${name}', () => wide('${s}'), Number(sessionStorage.getItem('${name}') ?? wide('${s}')));
   sessionStorage.setItem('${name}', wide('${s}'));`);
 // The pill of the top bar: hidden at none, one and three, the walk through them by press and by w, and an answer that counts down.
@@ -292,6 +292,39 @@ const WALK = `(async () => {
   press();
   await at(ids[1]);
   if (innerWidth < 768 && $('#wait-pill .btn-text').getBoundingClientRect().width > 1) throw new Error('the word is not left out on a phone');
+  if (innerWidth < 768 && !$('.conv-head .wait-pill').checkVisibility()) throw new Error('no pill in the head of the conversation that covers the bar');
+  document.activeElement?.blur();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', bubbles: true, cancelable: true }));
+  if (document.activeElement !== $('#tv-conv .dock-ta')) throw new Error('a letter after w does not go to the box');
+})()`;
+// A finger's handle: half of it outside its panel, both halves in reach of the pointer, and no control under either.
+const HANDLES = panels(`await new Promise((done) => setTimeout(done, 600));
+  const seen = [...document.querySelectorAll('.edge')].filter((n) => n.checkVisibility());
+  if (!seen.length) throw new Error('no handle');
+  for (const edge of seen) {
+    const r = edge.getBoundingClientRect();
+    if (Math.abs(r.width - 1.5 * rem) > 1) throw new Error(edge.className + ' is ' + r.width + ' px to hit');
+    for (const x of [r.left + 2, r.right - 2]) {
+      const hit = document.elementFromPoint(x, r.top + r.height / 2);
+      if (hit !== edge) throw new Error(edge.className + ' is out of reach at ' + (x - r.left) + ' px, there is ' + window.__c.name(hit));
+    }
+    for (const n of document.querySelectorAll('a[href], button, input, textarea, select')) {
+      const b = n.getBoundingClientRect();
+      // What reaches across the whole handle runs on under a panel that lies over the thread.
+      if (b.left < r.left && b.right > r.right) continue;
+      if (window.__c.seen(n) && b.left < r.right - 0.5 && r.left < b.right - 0.5 && b.top < r.bottom && r.top < b.bottom) {
+        throw new Error(edge.className + ' lies over ' + window.__c.name(n));
+      }
+    }
+  }`);
+const NAMES = `run:(() => {
+  const names = [...document.querySelectorAll('.msg-l1 > .who-link')];
+  if (!names.length) throw new Error('no name over a text');
+  for (const a of names) {
+    const ends = a.getBoundingClientRect().bottom - parseFloat(getComputedStyle(a, '::after').bottom);
+    const over = ends - a.closest('.msg-main').querySelector('.msg-body').getBoundingClientRect().top;
+    if (over > 0.5) throw new Error('the touch area of a name reaches ' + over + ' px into the text');
+  }
 })()`;
 // An answer that is pressed stays where it is, Undo sends nothing, a press on another message sends the first, and a page that is left
 // sends what counts down. The countdown runs 50 times as fast, but for the first.
@@ -349,9 +382,9 @@ const STATES = [
   })()`]],
   ['answers-chat', 'chat', '#threadlist [role=option]', ['press:#wait-pill', '#tv-conv .ans-b', 'press:#tv-conv .ans-b', '#tv-conv .ans-b.going'], '#tv-conv'],
   ['waiting-walk', 'chat', '#threadlist [role=option]', ['run:' + WALK], '#tv-conv'],
-  ['waiting-from-overview', 'overview', '.att', ['press:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
+  ['waiting-from-overview', 'overview', '.att', ['leave:#wait-pill', '#tv-conv .quote:not([hidden])', '#tv-conv .msg.waiting'], '#tv-conv'],
   ['width-dragged', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 64',
-    panels(`await is('the dragged list', () => wide('#fold-list'), Number(sessionStorage.getItem('list')) + 64);
+    panels(`await is('the dragged list', () => wide('#fold-list'), Math.min(Number(sessionStorage.getItem('list')) + 64, innerWidth * 0.36));
       sessionStorage.setItem('list', wide('#fold-list'));`), 'go:Promise.resolve("chat/t180")', usualIs('#fold-list', 'list')]],
   ['width-clicked', 'chat/t180', '.msg', [usualIs('#fold-list', 'list'), 'drag:.edge-list 0',
     panels(`await is('the clicked list', () => wide('#fold-list'), Math.min(40 * rem, innerWidth * 0.36));`), 'drag:.edge-list 0',
@@ -368,6 +401,11 @@ const STATES = [
     '.replies', 'press:.replies', '#conv-col .msg', panels(`const before = wide('#tv-conv');
       key('.edge-conv', 'ArrowLeft');
       await is('the wider conversation', () => wide('#tv-conv'), before + rem);`)], '#tv-conv'],
+  ['width-touch', 'chat/t180', '.msg', ['touch:', 'size:1024', 'go:Promise.resolve("chat/t180")', '.msg', HANDLES,
+    'press:#tv-info-btn', HANDLES, 'press:.replies', '#conv-col .msg', HANDLES, 'size:1440', HANDLES]],
+  ['width-touch-map', 'map?view=map', '.mp-svg .mp-name', ['touch:', 'size:1024', 'go:Promise.resolve("map?view=map")', '.mp-svg .mp-name', HANDLES]],
+  ['names-under-a-finger', 'chat/t180', '.msg', ['touch:', 'go:Promise.resolve("chat/t180")', '.msg', NAMES]],
+  ['map-new-tab', 'map?view=map', '.mp-svg .mp-name', ['newtab:.mp-svg a.mp-point']],
   ['width-map', 'map?view=map', '.mp-svg .mp-name', [panels(`const before = wide('.mp-side');
     key('.edge-map', 'ArrowLeft', true);
     await is('the wider list beside the map', () => wide('.mp-side'), before + 4 * rem);`)]],
@@ -505,14 +543,21 @@ const HELPERS = `window.__c = {
     for (const n of (document.querySelector(scope) || document.body).querySelectorAll('[data-tip]')) {
       if (!this.seen(n) || n.disabled) continue;
       const inside = (r) => r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
-      if (!inside(n.getClientRects()[0])) n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      const r = n.getClientRects()[0];
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      const hit = document.elementFromPoint(x, y)?.closest('a, button');
-      if (!hit || hit.contains(n) || n.contains(hit)) continue;
-      // Its own box is elsewhere: only what it stretches over the rest is here.
+      const show = () => n.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const look = () => {
+        const r = n.getClientRects()[0];
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y)?.closest('a, button');
+        return { x, y, hit: hit && !hit.contains(n) && !n.contains(hit) ? hit : null };
+      };
+      if (!inside(n.getClientRects()[0])) show();
+      // Under a foot that stands still while its window scrolls: scrolled up, it is free.
+      if (look().hit) show();
+      const { x, y, hit } = look();
+      if (!hit) continue;
+      // Its own box is elsewhere: only what it stretches over the rest is here. A hit at its very edge is within a px of it.
       const own = hit.getBoundingClientRect();
-      if (x < own.left || x > own.right || y < own.top || y > own.bottom) found.push(this.name(n) + ' under ' + this.name(hit));
+      if (x < own.left - 1 || x > own.right + 1 || y < own.top - 1 || y > own.bottom + 1) found.push(this.name(n) + ' under ' + this.name(hit));
     }
     return found;
   },
@@ -599,7 +644,8 @@ const HELPERS = `window.__c = {
       if (!n.dataset || !this.tipped(n) || !this.seen(n) || n.disabled) continue;
       if (n.classList.contains('av') && n.parentElement.textContent.includes(n.dataset.tip)) continue;
       const r = n.getClientRects()[0];
-      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      // Whole pixels, as the pointer goes to them: a line is one wide.
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
       // The foot of a day is where the tooltip of an empty one stands.
       if (n.matches('.bar') && r.bottom > innerHeight) continue;
       const at = document.elementFromPoint(x, y);
@@ -994,6 +1040,16 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       n?.click(); return !!n; }`, 3000);
     if (!found) fail(`nothing to press: ${selector}`);
   };
+  // A press that loads another document: it gets the same start as a page that is gone to.
+  const leave = async (selector) => {
+    const loaded = new Promise((done) => {
+      const l = (m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') { listeners.delete(l); done(); } };
+      listeners.add(l);
+    });
+    await press(selector);
+    await loaded;
+    await run(HELPERS);
+  };
   // A handle out of sight, as on a phone, is left alone.
   const drag = async (selector, by) => {
     const at = await run(`(() => { const n = document.querySelector(${quoted(selector)}); if (!n?.checkVisibility()) return null;
@@ -1005,6 +1061,26 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
     for (let i = 1; i <= 4; i++) await mouse(at.x + Number(by) * i / 4, at.y, 'mouseMoved', held);
     await mouse(at.x + Number(by), at.y, 'mouseReleased', held);
   };
+  // A click with Cmd or Ctrl on a link of the drawing is the browser's own: the page stays, the link opens beside it.
+  const newTab = async (selector) => {
+    const found = await until(`() => { for (const a of document.querySelectorAll(${quoted(selector)})) {
+      const r = a.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (a.contains(document.elementFromPoint(x, y))) return { x, y, href: a.getAttribute('href'), here: location.pathname };
+    } return null; }`, 3000);
+    if (!found) return fail(`nothing to click: ${selector}`);
+    const held = { button: 'left', clickCount: 1, modifiers: process.platform === 'darwin' ? 4 : 2 };
+    await mouse(found.x, found.y);
+    await mouse(found.x, found.y, 'mousePressed', { ...held, buttons: 1 });
+    await mouse(found.x, found.y, 'mouseReleased', held);
+    let tab;
+    for (let left = 80; !tab && left > 0; left--) {
+      await wait(25);
+      tab = (await send('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url.endsWith(found.href));
+    }
+    if (tab) await send('Target.closeTarget', { targetId: tab.targetId }); else fail(`no new tab for ${found.href}`);
+    if (await run('location.pathname') !== found.here) fail(`the click with a key held left ${found.here}`);
+  };
   const reachState = async ([name, , , steps, into]) => {
     await load();
     for (const step of steps) {
@@ -1012,8 +1088,11 @@ async function check({ newPage, listeners, send }, size, [link, file, ready], st
       else if (step.startsWith('run:')) await run(step.slice(4));
       else if (step.startsWith('init:')) await page('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
       else if (step.startsWith('press:')) await press(step.slice(6));
+      else if (step.startsWith('leave:')) await leave(step.slice(6));
       else if (step.startsWith('size:')) await page('Emulation.setDeviceMetricsOverride', { ...size, width: Number(step.slice(5)), deviceScaleFactor: 1, mobile: false });
       else if (step.startsWith('drag:')) await drag(...step.slice(5).split(' '));
+      else if (step.startsWith('newtab:')) await newTab(step.slice(7));
+      else if (step === 'touch:') await page('Emulation.setTouchEmulationEnabled', { enabled: true });
       else if (step.startsWith('no:')) {
         if (await run(`[...document.querySelectorAll(${quoted(step.slice(3))})].some((n) => window.__c.seen(n))`)) fail(`shows ${step.slice(3)}`);
       }

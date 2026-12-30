@@ -301,7 +301,7 @@ describe('dashboard map page', () => {
 
   it.each([
     ['button 0', { button: 0 }, '/map/bob', 1],
-    ['button 2', { button: 2 }, '/map', 1],
+    ['button 2', { button: 2 }, '/map', 0],
     ['a key held', { button: 0, metaKey: true }, '/map', 0],
   ])('takes a press with %s on a point to %s, the focus not moved; its link is followed only for a new tab', async (_, how, path, held) => {
     const p = await opened('/map');

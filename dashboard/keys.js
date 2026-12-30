@@ -1,5 +1,5 @@
 /* The keyboard shortcuts. */
-import { el, signedOut, typing } from './dom.js';
+import { $, el, signedOut, typing } from './dom.js';
 import { redraw, state } from './state.js';
 import { closeLayer, layers, menuKeys, openKeys, openedPop, toast, trapTab } from './windows.js';
 import { listSeen, toggleInfo, toggleList } from './nav.js';
@@ -11,7 +11,7 @@ import { approveNewest, replyToLast } from './cards.js';
 import { keysHeld } from './thread.js';
 import { openComposer } from './compose.js';
 import { openPalette } from './palette.js';
-import { openNext } from './waiting.js';
+import { openNext, walked } from './waiting.js';
 
 const ANYWHERE = [KEY.compose, KEY.waiting, KEY.go, KEY.help, KEY.search];
 const ON_A_THREAD = [KEY.reply, KEY.approve, KEY.done, KEY.resolve, KEY.archive, KEY.info];
@@ -23,7 +23,17 @@ function markOpenDone() {
   const f = focusedRow();
   const id = state.thread ? state.thread.id : f ? Number(f.dataset.id) : null;
   const ent = id != null && state.inbox && state.inbox.threads.find((x) => x.threadId === id);
-  if (ent) markDoneUi((ent.messages || []).map((m) => m.id)); else toast('Nothing waiting on you in this thread.', 'info');
+  // Where the walk stands, its message alone.
+  const at = state.thread && walked();
+  const ids = ((ent && ent.messages) || []).map((m) => m.id).filter((m) => !at || m === at.id);
+  if (ids.length) markDoneUi(ids); else toast(at ? 'This message no longer waits on you.' : 'Nothing waiting on you in this thread.', 'info');
+}
+/** A letter typed where the walk stands is the start of the answer: it goes to the box, which the browser then writes it in. */
+function intoBox(e) {
+  if (e.key.length !== 1 || e.key === ' ' || Object.values(KEY).includes(e.key) || !walked()) return false;
+  const box = $('#tv-conv .dock-ta', el.view);
+  box?.focus();
+  return !!box;
 }
 /** R and E on the picked threads, or the one at hand: resolve or archive, and back again. */
 function resolveOrArchive(e) {
@@ -56,6 +66,7 @@ export function onKey(e) {
     const to = PLACES.find((x) => x.key === e.key);
     if (to) { e.preventDefault(); goPlace(to); return; }
   }
+  if (intoBox(e)) return;
   // The keys that act on a thread belong to the chat page: elsewhere it is not on screen.
   // A conversation lent to another page takes the keys of one thread, not those of the list.
   if (where().page !== 'chat' && !ANYWHERE.includes(e.key) && !(viewShown() && ON_A_THREAD.includes(e.key))) return;

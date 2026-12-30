@@ -129,6 +129,7 @@ beforeAll(async () => {
   await ask(lead, { type: 'usage', report: { record: 'r1', model: 'opus', days: [{ day: dayOf(clock), fresh: 10, cached: 20, intro: 5, compactions: 1 }], context: 900 } });
   core.countServed('lead', 'card', 60, 20, 100);
   await ask(owner, { type: 'groups', action: 'starters', name: 'crew', starters: 'owner' });
+  await ask(owner, { type: 'groups', action: 'about', name: 'crew', description: 'The limits', note: 'Tests first' });
   await ask(owner, { type: 'thread-update', threadId: first.threadId, purpose: 'Limits for every key', note: 'Ask before a change' });
   real = { thread: first.threadId, message: first.messageId, long: long.threadId };
   // As the assistant leaves a thread: a title, a theme and a line in its log, and what the call cost.
@@ -679,6 +680,44 @@ describe('the demo in the docs', () => {
     expect(await set()).toEqual(['team-docs', 'team-data']);
     await demo('/api/groups', { action: 'starters', name: 'team-docs', starters: 'all' });
     expect(await set()).toEqual(['team-data']);
+  });
+
+  it('keeps pins, newest first, in the shape the server answers, and marks the pinned message', async () => {
+    const mine = await demoIds();
+    const pin = async (body: Json): Promise<Json> => (await demo('/api/pin', body)).pins;
+    for (const id of [{ threadId: real.thread }, { messageId: real.message }]) await owner.request({ type: 'pin', ...id, on: true } as never);
+    await pin({ threadId: mine.thread, on: true });
+    await pin({ messageId: mine.message, on: true });
+    const got = await demo('/api/pins');
+    // Which threads have a title differs from bus to bus.
+    const kept = (v: Json): string[] => names(v).filter((n) => !/\.(title|titleBy|theme|undo)$/.test(n));
+    expect(kept(got)).toEqual(kept(await served('/api/pins')));
+    expect(got.pins.map((p: Json) => [p.threadId, p.message?.id])).toEqual([[mine.thread, mine.message], [mine.thread, undefined]]);
+    const view = await demo('/api/thread?full=1&threadId=' + String(mine.thread));
+    expect(view.messages.filter((m: Json) => m.pinned).map((m: Json) => m.id)).toEqual([mine.message]);
+    await pin({ messageId: mine.message, on: true }); // twice is once
+    await pin({ messageId: mine.message, on: false });
+    expect(await pin({ threadId: mine.thread, on: false })).toEqual([]);
+    for (const id of [{ threadId: real.thread }, { messageId: real.message }]) await owner.request({ type: 'pin', ...id, on: false } as never);
+  });
+
+  it.each<[Json, string]>([
+    [{ on: true, threadId: 1, messageId: 2 }, 'bad_request'], [{ threadId: 1 }, 'bad_request'],
+    [{ messageId: 1, on: true }, 'unknown_message'], [{ threadId: 1, on: true }, 'unknown_thread'],
+  ])('refuses the pin %j', async (body, code) => {
+    expect((await demo('/api/pin', body)).error.code).toBe(code);
+  });
+
+  it('changes what a group is for, and takes it away', async () => {
+    const of = async (body: Json): Promise<Json> => {
+      const res = await demo('/api/groups', { action: 'about', name: 'team-data', ...body });
+      const g = res.error ? res.error.code : res.find((x: Json) => x.name === 'team-data');
+      return res.error ? g : [g.description, g.note];
+    };
+    expect(await of({ description: 'The reports', note: 'Ask\nfirst' })).toEqual(['The reports', 'Ask\nfirst']);
+    expect(await of({ description: 'two\nlines' })).toBe('bad_request');
+    expect(await of({ note: 7 })).toBe('bad_request');
+    expect(await of({ description: null, note: null })).toEqual([undefined, undefined]);
   });
 
   it('shows what the visitor does everywhere', async () => {

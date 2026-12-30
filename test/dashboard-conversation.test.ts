@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FakeResizeObserver } from './fixtures/dom.js';
 
 // Where each address of a thread lands beside its column, and how Back and Escape leave it. Drawing is the other modules'.
 class Node {
@@ -44,6 +45,7 @@ async function at(path: string, state: object | null = null, search = '') {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined }), addEventListener: () => undefined });
   vi.stubGlobal('document', { activeElement: null, body: null, documentElement: { dataset: { root: '/' } }, querySelector: () => null, addEventListener: (_t: string, fn: (e: Keys) => void) => keys.push(fn) });
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => fn());
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   const view = new Node();
   const tv = new Node({ class: 'tv' });
   view.append(tv);
@@ -53,6 +55,10 @@ async function at(path: string, state: object | null = null, search = '') {
     h: (_tag: string, attrs: Record<string, unknown>, ...kids: unknown[]) => { const n = new Node(attrs ?? {}); n.append(...kids.flat()); return n; },
     nearBottom: () => true, reduced: true, skCard: () => null }));
   vi.doMock('../dashboard/api.js', () => ({ api: async (url: string) => {
+    // Message 70 stands in thread 2.
+    const asked = /messageId=(\d+)/.exec(url);
+    if (asked && asked[1] === '70') return { threadId: 2 };
+    if (asked) throw Object.assign(new Error('no'), { code: 'unknown_message' });
     const root = Number(/root=(\d+)/.exec(url)![1]);
     const found = CONVERSATIONS.find((list) => list.some((m) => m.id === root));
     if (!found) throw Object.assign(new Error('no'), { code: 'bad_request' });
@@ -70,6 +76,7 @@ async function at(path: string, state: object | null = null, search = '') {
     scrollToMsg: (id: number) => calls.scrolled.push(id) }));
   vi.doMock('../dashboard/nav.js', () => ({ paintFolds: () => undefined }));
   vi.doMock('../dashboard/windows.js', () => ({ layers: [], openedPop: null, toast: (text: string) => calls.toasts.push(text) }));
+  vi.doMock('../dashboard/waiting.js', () => ({ paintWaiting: () => undefined, phonePill: () => new Node({ id: 'conv-wait' }) }));
   vi.doMock('../dashboard/store.js', () => ({ isWaiting: () => false, setConversation: (t: { conv: unknown }, conv: unknown) => { t.conv = conv; } }));
   const load = <T>(file: string): Promise<T> => import(new URL('../dashboard/' + file, import.meta.url).href) as Promise<T>;
   const { state: app } = await load<{ state: { thread: unknown; owner: string } }>('state.js');
@@ -120,6 +127,12 @@ describe('where an address of a thread lands', () => {
     await page.talk.route();
     expect(page.calls.chatTo).toEqual([['/chat/t9/m3', { replace: true }]]);
     expect(page.calls.reread).toBe(0);
+  });
+
+  it('goes on to the thread of a message that a reference link names', async () => {
+    const page = await at('/chat/t1/m70');
+    await page.talk.route();
+    expect([page.calls.chatTo, page.calls.toasts]).toEqual([[['/chat/t2/m70', { replace: true }]], []]);
   });
 
   it('says that a message is not in the thread', async () => {

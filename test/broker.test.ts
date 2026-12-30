@@ -2046,7 +2046,8 @@ describe('what a group is for', () => {
   it('comes once with the next pushed message of the group, to members alone', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
     const { stack, owner, boss, start } = await crew();
-    const text = (messageId: number, to: string): string => stack.core.render(stack.store.messageById(messageId)!, to).text;
+    const text = (messageId: number, to: string): string =>
+      stack.core.rendered(stack.store.messageById(messageId)!, to, stack.store.getDeliveries(messageId).map((d) => d.recipient)).text;
     const send = async (body: string, mode = 'push', to = ['crew', 'carol']): Promise<number> => {
       vi.setSystemTime(Date.now() + 1000);
       return (await req<SendResult>(owner.client, { type: 'send', threadId: null, to, body, mode, newThread: true })).messageId;
@@ -2202,7 +2203,7 @@ describe('groups and status over the wire', () => {
     });
     await expect(req(alice.client, { type: 'groups', action: 'purge' })).rejects.toMatchObject({
       code: 'bad_request',
-      message: 'action must be one of: create, list, add, remove, delete, rename, conversation, starters',
+      message: 'action must be one of: create, list, add, remove, delete, rename, conversation, starters, about',
     });
     await expect(req(alice.client, { type: 'groups', action: 'list', name: 4 })).rejects.toMatchObject({
       code: 'bad_request',

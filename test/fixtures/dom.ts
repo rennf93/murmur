@@ -109,6 +109,9 @@ export class Fake {
   getClientRects(): number[] { return this.isConnected ? [1] : []; }
 }
 
+/** No layout here, so nothing ever changes size. */
+export class FakeResizeObserver { observe(): void {} disconnect(): void {} }
+
 function text(value: string): Fake {
   const node = new Fake('#text');
   node.textContent = value;
@@ -122,7 +125,7 @@ export function fakeBrowser(): Fake {
   page.body = new Fake('body');
   page.activeElement = page.body;
   const kept = new Map<string, string>();
-  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); }, removeItem: (k: string) => { kept.delete(k); } };
   vi.stubGlobal('window', { matchMedia: () => ({ matches: true }), addEventListener: () => {}, removeEventListener: () => {} });
   vi.stubGlobal('document', {
     createElement: (tag: string) => new Fake(tag),
@@ -143,6 +146,7 @@ export function fakeBrowser(): Fake {
   vi.stubGlobal('sessionStorage', storage);
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => { fn(); });
   vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('getComputedStyle', () => ({ fontSize: '16px' }));
   return page.body;
 }

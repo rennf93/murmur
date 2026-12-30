@@ -41,7 +41,10 @@ async function browser(page: string, messages: Array<{ id: number; sender: strin
   vi.doMock('../dashboard/handover.js', () => ({ hand: (more: object) => handed.push(more) }));
   vi.doMock('../dashboard/windows.js', () => ({ toast: (text: string) => toasts.push(text) }));
   const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
-  Object.assign(el, { waitPill: new Fake('a'), waitN: new Fake('span') });
+  const [waitPill, waitN] = [new Fake('a'), new Fake('span')];
+  waitN.className = 'num';
+  waitPill.append(waitN);
+  Object.assign(el, { waitPill, waitN });
   const { state, onRedraw } = await load<{ state: Record<string, unknown>; onRedraw: (part: string, fn: (id: number) => void) => void }>('state.js');
   const answered: number[] = [];
   onRedraw('answer', (id) => answered.push(id));
@@ -49,7 +52,7 @@ async function browser(page: string, messages: Array<{ id: number; sender: strin
     state.inbox = { unreadTotal: messages.length + more, threads: messages.map((m) => ({ threadId: 7, messages: [m] })) };
   };
   inbox();
-  const pill = await load<{ paintWaiting: () => void; openNext: () => void }>('waiting.js');
+  const pill = await load<{ paintWaiting: () => void; openNext: () => void; walked: () => Asked | null; phonePill: () => Fake }>('waiting.js');
   return { ...pill, el, went, handed, toasts, answered, inbox, state };
 }
 const first = { id: 3, sender: 'api-lead', createdAt: 1, firstLine: 'Which region first?' };
@@ -73,24 +76,45 @@ describe('the pill', () => {
     expect([b.el.waitPill!.hidden, b.el.waitN!.textContent, b.el.waitPill!.attrs.href, b.el.waitPill!.dataset.tip])
       .toEqual([false, '4', '/chat/t7/m3', 'api-lead: Which region first? \u00b7 1 of 4']);
     b.openNext();
-    expect(b.el.waitPill!.dataset.tip).toBe('tester: A first line that is far too long to stand whole i\u2026 \u00b7 2 of 4');
+    expect(b.el.waitPill!.dataset.tip).toBe('tester: A first line that is far too long to stand whole \u2026 \u00b7 2 of 4');
   });
 
   it('tells the page that comes where it is not Chat, and this one where it is', async () => {
     const b = await browser('health', [first, second]);
     b.openNext();
-    expect([b.went, b.handed, b.answered]).toEqual([['/chat/t7/m3'], [{ answer: 3 }], []]);
+    expect([b.went, b.handed, b.answered]).toEqual([['/chat/t7/m3'], [{ answer: { id: 3, typing: false } }], []]);
     vi.stubGlobal('location', { pathname: '/chat/t7/m3', href: 'http://x/chat/t7/m3' });
     b.openNext();
-    expect([b.went[1], b.handed.length, b.answered]).toEqual(['/chat/t7/m5', 1, [5]]);
+    expect([b.went[1], b.handed.length, b.answered]).toEqual(['/chat/t7/m5', 1, [{ id: 5, typing: false }]]);
   });
 
-  it('begins with the oldest again once the reader went elsewhere', async () => {
+  it('keeps its place after the conversation was closed, and only then lets the keys go', async () => {
     const b = await browser('health', [first, second]);
     b.openNext();
-    vi.stubGlobal('location', { pathname: '/usage', href: 'http://x/usage' });
+    expect(b.walked()?.id).toBe(3);
+    vi.stubGlobal('location', { pathname: '/chat/t7', href: 'http://x/chat/t7' });
     b.paintWaiting();
-    expect(b.el.waitPill!.attrs.href).toBe('/chat/t7/m3');
+    expect([b.walked(), b.el.waitPill!.attrs.href]).toEqual([null, '/chat/t7/m5']);
+    b.openNext();
+    b.openNext();
+    expect(b.went.slice(1)).toEqual(['/chat/t7/m5', '/chat/t7/m3']);
+  });
+
+  it.each<[string, number, boolean, boolean]>([
+    ['a mouse', 1, false, true], ['a finger', 1, true, false], ['the keyboard', 0, false, false],
+  ])('takes the walk on from the head of a conversation too, by %s', async (_, detail, coarse, typing) => {
+    const b = await browser('health', [first, second]);
+    window.matchMedia = () => ({ matches: coarse }) as MediaQueryList;
+    const pill = b.phonePill();
+    const view = new Fake('div');
+    view.append(pill);
+    b.el.view = view;
+    b.paintWaiting();
+    expect([pill.hidden, pill.textContent, pill.attrs.href]).toEqual([false, '2 waiting', '/chat/t7/m3']);
+    let taken = 0;
+    pill.dispatch('click', { metaKey: true } as never);
+    pill.dispatch('click', { detail, preventDefault: () => { taken += 1; } } as never);
+    expect([taken, b.handed]).toEqual([1, [{ answer: { id: 3, typing } }]]);
   });
 
   it('walks on where the browser keeps nothing', async () => {
@@ -98,5 +122,55 @@ describe('the pill', () => {
     vi.stubGlobal('sessionStorage', { getItem: () => { throw new Error('private'); }, setItem: () => { throw new Error('private'); } });
     b.openNext();
     expect(b.went).toEqual(['/chat/t7/m3']);
+  });
+});
+
+describe('the keys where the walk stands', () => {
+  async function keys(stands: boolean) {
+    vi.resetModules();
+    fakeBrowser();
+    const focused: string[] = [];
+    const done: number[][] = [];
+    const toasts: string[] = [];
+    vi.stubGlobal('location', { pathname: stands ? '/chat/t7/m3' : '/chat/t7', href: 'http://x/' });
+    sessionStorage.setItem('murmur-walk', JSON.stringify({ id: 3, createdAt: 1, threadId: 7 }));
+    const mocks: Record<string, object> = {
+      windows: { layers: [], openedPop: null, toast: (text: string) => toasts.push(text) }, nav: {}, jump: { PLACES: [], viewShown: () => false }, cards: {}, thread: { keysHeld: false },
+      compose: {}, palette: {}, bulk: { markDoneUi: (ids: number[]) => done.push(ids) }, handover: {},
+    };
+    for (const [name, mock] of Object.entries(mocks)) vi.doMock('../dashboard/' + name + '.js', () => mock);
+    const { el } = await load<{ el: Record<string, object> }>('dom.js');
+    Object.assign(el, { signin: { hidden: true }, view: { querySelector: () => ({ focus: () => focused.push('box') }) } });
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    state.thread = { id: 7 };
+    const inbox = (...ids: number[]): void => { state.inbox = { unreadTotal: ids.length, threads: [{ threadId: 7, messages: ids.map((id) => ({ id })) }] }; };
+    inbox(2, 3);
+    const { onKey } = await load<{ onKey: (e: object) => void }>('keys.js');
+    const press = (key: string): void => onKey({ key, target: { tagName: 'BODY' }, preventDefault: () => {} });
+    return { press, focused, done, toasts, inbox };
+  }
+  afterEach(() => { for (const name of ['nav', 'cards', 'thread', 'compose', 'palette', 'bulk']) vi.doUnmock('../dashboard/' + name + '.js'); });
+
+  it.each<[string, boolean, string, number]>([
+    ['a capital', true, 'Y', 1], ['a letter that is no shortcut', true, 'n', 1], ['a space', true, ' ', 0], ['a shortcut', true, 'j', 0],
+    ['a named key', true, 'Enter', 0], ['a letter elsewhere', false, 'n', 0],
+  ])('give %s to the box or not', async (_, stands, key, taken) => {
+    const k = await keys(stands);
+    k.press(key);
+    expect(k.focused.length).toBe(taken);
+  });
+
+  it.each<[string, boolean, number[]]>([['where it stands, its message', true, [3]], ['elsewhere, the thread', false, [2, 3]]])(
+    'mark done with e %s', async (_, stands, ids) => {
+      const k = await keys(stands);
+      k.press('e');
+      expect(k.done).toEqual([ids]);
+    });
+
+  it('mark nothing with e once its message no longer waits', async () => {
+    const k = await keys(true);
+    k.inbox(2);
+    k.press('e');
+    expect([k.done, k.toasts]).toEqual([[], ['This message no longer waits on you.']]);
   });
 });

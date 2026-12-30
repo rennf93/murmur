@@ -13,6 +13,7 @@ import { handed } from './handover.js';
 import { addressOf, card, fit, linkTalk, sinceLine, takeFresh } from './cards.js';
 import { buildDock } from './dock.js';
 import { edge } from './edge.js';
+import { paintWaiting, phonePill } from './waiting.js';
 import { replyTarget, saysTo, wantedOf } from './roots.js';
 
 const wanted = () => wantedOf(where().page, where().args, asked());
@@ -77,7 +78,7 @@ function frame(t) {
   const away = h('a', { href: addressOf(t.id), class: 'icon-btn sm conv-back', 'aria-label': 'Close the conversation', tip: 'Close ( Esc )',
     onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); back(); } }, icon('left', 's conv-left'), icon('x', 's conv-x'));
   const panel = h('aside', { class: 'tv-conv', id: 'tv-conv', 'aria-labelledby': 'conv-title' },
-    h('div', { class: 'conv-head' }, away, h('h2', { id: 'conv-title', tabindex: '-1', text: 'Conversation' })),
+    h('div', { class: 'conv-head' }, away, h('h2', { id: 'conv-title', tabindex: '-1', text: 'Conversation' }), phonePill()),
     h('div', { class: 'conv-body' }, scroll, pill));
   panel.append(edge('conv', panel));
   return panel;
@@ -126,6 +127,7 @@ async function show(t, root, at) {
   const mine = ++seq;
   setConversation(t, { root, messages: [], dock: null });
   el.view.append(frame(t));
+  paintWaiting();
   covered();
   try {
     const data = await api('/api/thread?threadId=' + t.id + '&root=' + root);
@@ -175,7 +177,11 @@ export async function route() {
   let data;
   try { data = await api('/api/thread?threadId=' + t.id + '&root=' + m); } catch (e) {
     shut();
-    toast(e.code === 'bad_request' ? 'm' + m + ' is not in t' + t.id + '.' : e.message, 'info');
+    // A reference knows only the message: its link names the thread it stands in, and goes on from there.
+    const at = e.code === 'bad_request' ? await api('/api/thread?messageId=' + m).catch(() => null) : null;
+    if (state.thread !== t || wanted().m !== m) return;
+    if (at && at.threadId !== t.id) chatTo(thread(at.threadId, m), { replace: true });
+    else toast(e.code === 'bad_request' ? 'm' + m + ' is not in t' + t.id + '.' : e.message, 'info');
     return;
   }
   if (state.thread !== t || wanted().m !== m) return;

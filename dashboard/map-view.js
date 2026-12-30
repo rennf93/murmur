@@ -19,7 +19,7 @@ function pointing(root, on, view) {
   const idUnder = (e) => e.target.closest?.('.mp-point')?.dataset.id || null;
   const apartBy = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   function down(e) {
-    if (e.button) return; // only the main button; touch and pen report 0
+    if (e.button || elsewhere(e)) return; // the main button alone; with a key held the link is the browser's, not a capture
     const s = spot(e);
     pointers.set(e.pointerId, s);
     root.setPointerCapture?.(e.pointerId);

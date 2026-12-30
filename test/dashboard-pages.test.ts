@@ -248,7 +248,7 @@ describe('the tooltip', () => {
       createRange: () => ({ selectNodeContents: () => undefined, getBoundingClientRect: () => ({ left: 0, right: 50 }) }) });
     vi.stubGlobal('innerWidth', 1000);
     vi.stubGlobal('innerHeight', 800);
-    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip' }));
+    vi.stubGlobal('getComputedStyle', (n: { ellipsis?: boolean }) => ({ textOverflow: n.ellipsis ? 'ellipsis' : 'clip', fontSize: '16px' }));
     vi.stubGlobal('MutationObserver', class { constructor(private readonly fn: () => void) {}
       observe(): void { watch = this.fn; } disconnect(): void { watch = null; } });
     Object.assign((await load('dom.js')).el as object, { main: host, rail: { offsetWidth: 76, offsetHeight: 800 } });

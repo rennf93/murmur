@@ -67,7 +67,8 @@ function dragging(node, p, { width, most, kept, show, keep }) {
     keep(drag.to ?? pressed(drag.was, p));
     done();
   });
-  node.addEventListener('pointercancel', back);
+  // Also when it is cut off without a pointerup or pointercancel; after a pointerup there is nothing left to take back.
+  node.addEventListener('lostpointercapture', back);
 }
 
 export function edge(name, panel) {
@@ -89,16 +90,21 @@ export function edge(name, panel) {
   };
   const keep = (to) => { show(to); lsSet(store, to); };
   // Folds, the window and the drag itself change the width: what is said follows what is drawn.
-  new ResizeObserver(() => {
+  const say = () => {
     for (const [key, value] of [['min', p.least], ['max', most()], ['now', width()]]) node.setAttribute('aria-value' + key, String(Math.round(value)));
-  }).observe(panel);
+  };
+  new ResizeObserver(say).observe(panel);
+  // A wider window raises the most without changing the panel.
+  const follow = () => { if (node.isConnected) say(); else window.removeEventListener('resize', follow); };
+  window.addEventListener('resize', follow);
 
   dragging(node, p, { width, most, kept, show, keep });
   node.addEventListener('keydown', (e) => {
     const to = keyed(e.key, e.shiftKey, width(), p, most());
     if (to === null) return;
     e.preventDefault();
-    keep(to === 'press' ? pressed(kept(), p) : to);
+    // At a limit of a small window a key changes nothing on screen: the wider choice that is kept stays.
+    if (to === 'press') keep(pressed(kept(), p)); else if (Math.abs(to - width()) >= 0.1) keep(to);
   });
   return node;
 }

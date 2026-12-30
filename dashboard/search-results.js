@@ -3,7 +3,7 @@ import { h } from './dom.js';
 import { state } from './state.js';
 import { GROUP_SAYS, KIND_SAYS, SESSION_SAYS, STATE_SAYS, nameOf, peerOf, plural, rel, subjectParts, timeEl } from './format.js';
 import { group, search, session, thread } from './links.js';
-import { avatar, groupAv } from './people.js';
+import { avatar, groupAv, groupBadge } from './people.js';
 import { marked } from './search-query.js';
 import { openMessage } from './jump.js';
 import { givenName } from './thread-name.js';
@@ -52,7 +52,7 @@ function threadPanel(id, words, hits, meta = {}) {
   return h('section', { class: 'panel sr-thread', 'aria-label': (meta.title ? title + ', ' : '') + 't' + id },
     h('div', { class: 'panel-h' },
       h('h2', null, h('a', { href: thread(id), 'data-k': 'thread:' + id, tip: 'Open this thread' }, titleSays(title, words))),
-      meta.group ? h('a', { class: 'badge grp', href: group(meta.group), tip: GROUP_SAYS, text: '@' + meta.group }) : null,
+      meta.group ? groupBadge(meta.group) : null,
       meta.state === 'resolved' ? h('span', { class: 'badge ok', tip: STATE_SAYS.resolved, text: 'Resolved' }) : null,
       meta.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null,
       h('span', { class: 'spacer' }),

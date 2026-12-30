@@ -12,7 +12,7 @@ import { chat, group, search, thread, where, withAsked } from './links.js';
 import { headGroups } from './group-facts.js';
 import { atMostEvery } from './pace.js';
 import { chatTo, openMessage, openRef, refTip } from './jump.js';
-import { avatar, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
+import { avatar, groupBadge, groupItem, personItem, plusBtn, plusId, stack } from './people.js';
 import { detailsSeen, listButton, paintFolds, toggleInfo } from './nav.js';
 import { foldSection, prefs } from './prefs.js';
 import {
@@ -61,7 +61,7 @@ export async function relink(t) {
 }
 /** The thread's own group, "No group" where it would stand, and apart from it the other groups it was sent to. */
 function groupBadges(own, sent, theme) {
-  const badge = (name) => h('a', { class: 'badge grp', href: group(name), tip: GROUP_SAYS, text: '@' + name });
+  const badge = (name) => groupBadge(name);
   const more = sent.length > 1
     ? Object.assign(plusBtn(sent.length - 1, 'Groups', () => sent.map(groupItem), 'badge'), { id: 'tv-plus-groups' }) : null;
   // Without a team, the assistant's word for what the thread is about stands where the team would.

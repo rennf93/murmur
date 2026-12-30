@@ -82,12 +82,37 @@ describe('the handle', () => {
 
   it.each([
     ['beside the messages', true, '23'],
-    ['over them', false, '40'],
+    ['over them', false, '47'],
   ])('leaves the messages their room %s', async (_, wide, most) => {
     const h = await handle('conv', 420, wide);
     Object.assign(h.panel, { closest: () => ({ getBoundingClientRect: () => ({ width: 752 }) }) });
     h.resize();
     expect(h.said()[2]).toBe(most);
+  });
+
+  it('raises what it says it may be when the window grows, until its panel is gone', async () => {
+    const h = await browser();
+    let follow = (): void => {};
+    let gone = 0;
+    window.addEventListener = ((_: string, fn: () => void) => { follow = fn; }) as typeof window.addEventListener;
+    window.removeEventListener = (() => { gone += 1; }) as typeof window.removeEventListener;
+    const panel = new Fake('section');
+    panel.width = 352;
+    const node = h.lib.edge('list', panel);
+    document.body.append(node as never);
+    vi.stubGlobal('innerWidth', 2000);
+    follow();
+    expect([node.attrs['aria-valuemax'], gone]).toEqual(['40', 0]);
+    node.remove();
+    follow();
+    expect(gone).toBe(1);
+  });
+
+  it.each(['End', 'ArrowRight'])('keeps a wider choice than a small window shows on %s', async (key) => {
+    const h = await handle('list', 576);
+    localStorage.setItem('murmur-w-list', '40');
+    h.node.dispatch('keydown', { key, preventDefault: () => {} });
+    expect(localStorage.getItem('murmur-w-list')).toBe('40');
   });
 
   it('follows a drag and keeps where it ended', async () => {
@@ -114,7 +139,7 @@ describe('the handle', () => {
     expect(h.kept()).toEqual([undefined, null]);
   });
 
-  it.each(['Escape', 'pointercancel'])('goes back to where the drag began on %s', async (how) => {
+  it.each(['Escape', 'lostpointercapture'])('goes back to where the drag began on %s', async (how) => {
     const h = await handle();
     localStorage.setItem('murmur-w-list', '20');
     h.at('pointerdown', 352);
@@ -122,9 +147,9 @@ describe('the handle', () => {
     const stopped: string[] = [];
     h.escape({ key: 'a' });
     if (how === 'Escape') h.escape({ key: 'Escape', preventDefault: () => stopped.push('default'), stopPropagation: () => stopped.push('way') });
-    else h.at('pointercancel');
+    else h.at('lostpointercapture');
     h.at('pointerup', 500);
-    h.at('pointercancel');
+    h.at('lostpointercapture');
     h.escape({ key: 'Escape' });
     expect([...h.kept(), document.documentElement.dataset.edging]).toEqual(['20rem', '20', undefined]);
     expect(stopped).toEqual(how === 'Escape' ? ['default', 'way'] : []);

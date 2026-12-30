@@ -166,7 +166,7 @@ function sessionRow(p) {
     h('td', { class: 'pick-cell' }, pickBox(p)),
     h('td', { class: 'who-cell' }, who.node, h('div', { class: 'cmp-mid' }, compactedBox(p))),
     cell('State', 's-cell', stateCell(p)),
-    cell('Machine', 'mch', machineText(p)),
+    cell('Machine', 'machine-cell', machineText(p)),
     cell('Folder', 'xl', folderText(p)),
     cell('Groups', null, groupBadges(p)),
     cell('Unanswered', 'r', meter(p)),
@@ -200,7 +200,7 @@ const asCards = (list) => [h('label', { class: 'card-all' }, selectAll(list, 'cb
 function asTable(list) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
   return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th(selectAll(list, 'cb'), 'pick-cell'),
-    th('Session'), th('State'), th('Machine', 'mch'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
+    th('Session'), th('State'), th('Machine', 'machine-cell'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
     h('th', { class: 'r cmp-cell', scope: 'col', 'aria-sort': view.sort ? 'descending' : null }, sortButton('th-sort')),
     th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, list.map(sessionRow)));
 }

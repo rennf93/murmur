@@ -141,7 +141,10 @@ function paintFoot(m) {
   if (m.replies !== undefined) paintReplies(m);
   paintHead();
 }
-const refChip = (r) => (isMsgRef(r) ? h('button', { type: 'button', class: 'badge mono', tip: 'Open message ' + r, onclick: () => openRef(r), text: r })
+/** A message's link names this thread; where it stands in another one, the address goes on there. */
+const msgRef = (r) => h('a', { class: 'badge mono', href: thread(state.thread.id, Number(r.slice(1))), tip: 'Open message ' + r, text: r,
+  onclick: (e) => { if (elsewhere(e)) return; e.preventDefault(); openRef(r); } });
+const refChip = (r) => (isMsgRef(r) ? msgRef(r)
   : h('button', { type: 'button', class: 'badge mono', tip: 'Copy ' + r, onclick: () => openRef(r) }, h('span', { class: 'clip', text: r })));
 const refs = (m) => (m.references && m.references.length ? h('div', { class: 'msg-refs' },
   m.references.slice(0, 6).map(refChip),

@@ -105,11 +105,11 @@ describe('a name that leads to its page', () => {
     return await load('people.js') as { nameLink: Make; faceLink: Make; groupBadge: (name: string) => Node };
   }
 
-  it.each([['alpha', 'a', '/session/alpha'], ['sam', 'span', undefined], ['gone', 'span', undefined]])(
-    'the name %s is a %s to %s, its picture too', async (handle, tag, href) => {
+  it.each([['alpha', 'a', '/session/alpha', 'alpha'], ['sam', 'span', undefined, 'You'], ['gone', 'span', undefined, 'gone']])(
+    'the name %s is a %s to %s, its picture too', async (handle, tag, href, said) => {
       const { nameLink, faceLink } = await people();
       const name = nameLink(handle);
-      expect([name.tag, name.attrs.href, name.textContent]).toEqual([tag, href, handle]);
+      expect([name.tag, name.attrs.href, name.textContent]).toEqual([tag, href, said]);
       const face = faceLink(handle, 'm');
       expect([face.attrs.href, face.attrs.tabindex]).toEqual([href, href && '-1']);
     });

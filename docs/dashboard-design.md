@@ -50,7 +50,7 @@ These are for a browser whose own text size is 16 px; another one scales them al
 
 From 1024 the list and the details fold away with their buttons or `[` and `]`. On a touch screen every control has at least 36 px to hit.
 
-From 1024 each side panel has a handle (`edge.js`): a `separator` over its edge line, 9 px to hit and 24 for a finger. The chosen width is kept in rem as `--w-<panel>` on the root, set before the first paint by `theme.js`; the CSS `clamp()` holds the limits, so a narrower window shows less and keeps the choice.
+From 1024 each side panel has a handle (`edge.js`): a `separator` over its edge line, 9 px to hit and 24 for a finger, where it stands half outside its panel and no control lies under it. The chosen width is kept in rem as `--w-<panel>` on the root, set before the first paint by `theme.js`; the CSS `clamp()` holds the limits, so a narrower window shows less and keeps the choice.
 
 | Panel | Usual | Least | Most |
 |---|---|---|---|
@@ -112,11 +112,11 @@ Chat alone changes what it shows without a new document: choosing a thread swaps
 
 ## Links
 
-A name, a group or a count on screen is a real link, so a new tab works and Back returns to the same place. `people.js` has the one helper for each: `nameLink`, `faceLink` (out of the keyboard's way, the name beside it is the link) and `groupBadge`; a tile's number is `tileNum` in `rows.js`. The owner and a handle nobody has stay text. Inside message text, `prose.js` links ids and tags only.
+A name, a group or a count on screen is a real link, so a new tab works and Back returns to the same place. `people.js` has the one helper for each: `nameLink`, `faceLink` (out of the keyboard's way, the name beside it is the link) and `groupBadge`; a message id under **References** links to the current thread, and `conversation.js` goes on to the thread the message is in; a tile's number is `tileNum` in `rows.js`. The owner and a handle nobody has stay text. Inside message text, `prose.js` links ids and tags only.
 
 ## What waits
 
-The pill in the top bar (`waiting.js`) is a link to the next waiting message, hidden at none. The walk is `nextWaiting` in `store.js`: the first one after the message that is open, by time and then id, and after the last the first. `owed()` there is the list, oldest first. The message it opens is answered by the conversation box, which does not take the keys, so `w` goes on.
+The pill in the top bar (`waiting.js`) is a link to the next waiting message, hidden at none. The walk is `nextWaiting` in `store.js`: the first one after the message that is open, by time and then id, and after the last the first. `owed()` there is the list, oldest first. The place is kept in the tab (`sessionStorage`), wherever the reader goes, and the pill also stands in the head of the conversation on a phone. The message it opens is answered by the conversation box. After a click with a mouse the box takes the keys; after `w` or a finger it does not, so `w` goes on. While the address still shows that message, a letter that is no shortcut moves the focus into the box and `e` marks that message alone.
 
 ## Answers with one press
 

@@ -39,8 +39,10 @@ const peer = (handle) => peers.find((p) => p.handle === handle);
 const isLive = (p) => p.presence !== 'offline';
 
 let groups = [
-  { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null },
-  { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null },
+  { name: 'team-api', members: ['api-lead', 'api-builder', 'reviewer', 'schema-check', 'test-runner', 'load-tester'], createdAt: ago(30 * 1440), threadId: null,
+    description: 'The shop API, its limits and its tests', note: 'Name the endpoint you changed.' },
+  { name: 'team-docs', members: ['docs-writer', 'reviewer', 'web-builder'], createdAt: ago(21 * 1440), threadId: null,
+    description: 'Guides and reference for the shop' },
   { name: 'release', members: ['release-bot', 'api-builder', 'reviewer', 'mobile-shell', OWNER], createdAt: ago(9 * 1440), threadId: null },
   { name: 'team-data', members: ['data-lead', 'query-tuner', 'schema-check'], createdAt: ago(16 * 1440), threadId: null, starters: 'owner' },
 ];
@@ -540,7 +542,7 @@ const about = ({ purpose, note }) => ({ ...(purpose ? { purpose } : {}), ...(not
 function rootRow(m) {
   const talk = messages.filter((x) => rootOf(x) === m.id);
   const replies = talk.slice(1);
-  return { ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), replies: replies.length, lastReplyAt: replies.at(-1)?.createdAt ?? null,
+  return { ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}), replies: replies.length, lastReplyAt: replies.at(-1)?.createdAt ?? null,
     repliers: [...new Set(replies.map((x) => x.sender).reverse())], waitsFor: waitingIn(talk) };
 }
 const onlyWith = (session) => [...threads].filter(([id, t]) => !t.direct && inThread(id).every((m) => [m.sender, ...m.deliveries.map((d) => d.recipient)].every((h) => h === session || h === OWNER))
@@ -616,7 +618,7 @@ function threadView(q) {
   if (!threads.has(threadId)) throw refuse('unknown_thread', 'unknown thread: ' + threadId);
   const list = inThread(threadId);
   const body = messageId !== null || q.get('full') === '1';
-  const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })) });
+  const view = (m) => ({ ...(body ? full(m) : summary(m)), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}) });
   const { direct } = threads.get(threadId);
   const out = { ...info(threadId), latestSeq: list.length - 1, ...(direct ? { earlier: onlyWith(direct) } : {}) };
   if (list[0].everyone) out.writers = [...new Set(list.map((m) => m.sender))].sort();
@@ -625,7 +627,8 @@ function threadView(q) {
     const asked = byId(root);
     // Any part of the same chain holds it.
     need(asked && firstPart(asked.threadId) === firstPart(threadId), 'message ' + root + ' is not in thread ' + threadId);
-    out.messages = messages.filter((m) => rootOf(m) === rootOf(asked)).map((m) => ({ ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })) }));
+    out.messages = messages.filter((m) => rootOf(m) === rootOf(asked))
+      .map((m) => ({ ...full(m), deliveries: m.deliveries.map((d) => ({ ...d })), ...(isPinned(m) ? { pinned: true } : {}) }));
   } else if (q.get('roots') === '1') {
     const starts = list.filter((m) => !m.inReplyTo && m.seq < Number(q.get('before') ?? Infinity));
     out.messages = [];
@@ -758,7 +761,8 @@ const status = () => ({ now: Date.now(), peers: peers.map(statusOf), tags: true 
 
 function groupList(detail) {
   return groups.map((g) => {
-    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId, ...(g.starters ? { starters: g.starters } : {}) };
+    const out = { name: g.name, members: [...g.members].sort(), createdAt: g.createdAt, threadId: g.threadId, ...(g.starters ? { starters: g.starters } : {}),
+      ...(g.description === undefined ? {} : { description: g.description }), ...(g.note === undefined ? {} : { note: g.note }) };
     if (!detail) return out;
     // As the broker counts: the traffic of the group's own threads; unanswered also where it was asked.
     const own = messages.filter((m) => threads.get(m.threadId).group === g.name).sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
@@ -1314,6 +1318,7 @@ function groupWrite(b) {
   else if (b.action === 'remove') group.members = group.members.filter((h) => !members.includes(h));
   else if (b.action === 'conversation') group.threadId = b.threadId;
   else if (b.action === 'starters') group.starters = b.starters === 'owner' ? 'owner' : undefined;
+  else if (b.action === 'about') aboutGroup(group, b);
   else if (b.action === 'rename') {
     const to = groupName(b.to);
     for (const m of messages) m.groups = m.groups.map((g) => (g === group.name ? to : g));
@@ -1322,6 +1327,47 @@ function groupWrite(b) {
     group.name = to;
   } else need(false, 'unknown action: ' + b.action);
   return groupList(false);
+}
+
+// As the broker checks them: a description is one line, a note may have line breaks. Null takes one away.
+function aboutGroup(group, b) {
+  const fields = [['description', 160, /[\u0000-\u001f\u007f]/], ['note', 500, /[\u0000-\u0009\u000b-\u001f\u007f]/]].filter(([name]) => b[name] !== undefined);
+  for (const [name, max, bad] of fields) {
+    const text = b[name];
+    need(text === null || typeof text === 'string', name + ' must be a string or null');
+    need(text === null || (text.trim() !== '' && text.length <= max && !bad.test(text)),
+      name + ' must be 1 to ' + max + ' characters' + (name === 'note' ? '' : ' without control characters'));
+  }
+  for (const [name] of fields) if (b[name] === null) delete group[name]; else group[name] = b[name];
+}
+
+/* ---------- pins ---------- */
+
+// Kept under the first part of a thread; messageId 0 pins the thread itself. Newest first.
+let pins = [];
+const newestPart = (id) => (threads.get(id).continuedBy ? newestPart(threads.get(id).continuedBy) : id);
+const isPinned = (m) => pins.some((p) => p.messageId === m.id);
+
+function pinList() {
+  return { pins: pins.map(({ threadId, messageId, at }) => {
+    const m = messageId ? byId(messageId) : null;
+    const newest = newestPart(threadId);
+    return { at, threadId: newest, thread: threadEntry(newest),
+      ...(m ? { message: { id: m.id, threadId: m.threadId, sender: m.sender, createdAt: m.createdAt, firstLine: firstLine(m.body).slice(0, 100) } } : {}) };
+  }) };
+}
+
+function pinWrite(b) {
+  if (b.threadId === undefined && b.messageId === undefined) return pinList();
+  need(typeof b.on === 'boolean' && (b.threadId === undefined) !== (b.messageId === undefined), 'a pin takes threadId or messageId, not both, and on');
+  if (b.messageId !== undefined) need(byId(b.messageId), 'unknown message: ' + b.messageId, 'unknown_message');
+  else need(threads.has(b.threadId), 'unknown thread: ' + b.threadId, 'unknown_thread');
+  const threadId = firstPart(b.messageId === undefined ? b.threadId : byId(b.messageId).threadId);
+  const messageId = b.messageId ?? 0;
+  const same = (p) => p.threadId === threadId && p.messageId === messageId;
+  if (!b.on) pins = pins.filter((p) => !same(p));
+  else if (!pins.some(same)) pins.unshift({ threadId, messageId, at: Date.now() });
+  return pinList();
 }
 
 function moveChanges(from, to) {
@@ -1425,6 +1471,8 @@ const ROUTES = {
   'GET /api/status': status,
   'GET /api/settings': settings,
   'GET /api/groups': () => groupList(true),
+  'GET /api/pins': pinList,
+  'POST /api/pin': (_q, b) => pinWrite(b),
   'GET /api/access': accessView,
   'GET /api/ntfy': () => phone,
   'POST /api/ntfy': (_q, b) => phoneWrite(b),

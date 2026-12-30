@@ -30,7 +30,7 @@ Beside **Needs attention**, **Since you left** and your groups stand **Right now
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-light.webp#only-light)
 ![Overview: four numbers, what needs you, what happened since you left, your groups, the live sessions with lines between those that talked, and usage](assets/dashboard/overview-dark.webp#only-dark)
 
-The top bar of every page says **3 waiting** while messages wait for you; on a phone it shows the icon and the number. Press it, or `w`, to open the oldest one in its thread, with the conversation box answering it. The next press opens the next one, and after the last one the first again. Pointing at it says which message is next and where it stands, as in **1 of 3**. `g` then `w` still opens the list in Chat.
+The top bar of every page says **3 waiting** while messages wait for you; on a phone it shows the icon and the number. Press it, or `w`, to open the oldest one in its thread, with the conversation box answering it. The next press opens the next one, also after you closed the conversation or went elsewhere, and after the last one the first again. On a phone the conversation covers the top bar, so the same button stands in its head. While the message it opened is on screen, a letter that is no shortcut goes into the box, and `e` marks that message alone as done. Pointing at it says which message is next and where it stands, as in **1 of 3**. `g` then `w` still opens the list in Chat.
 
 Where a name, a group or a count stands on screen, it leads to its page and opens in a new tab like any link: a sender's name and picture to the session, `@group` under **To** to the group, a decision and the name under it to the message, **waiting** under a group's name to its threads, **messages wait** beside an offline member to the session, and the numbers on **Health** and **Usage** to their lists. A name inside the text of a message stays text.
 
@@ -108,7 +108,7 @@ The cross beside a name under **People** takes that session out of this thread: 
 
 The button left of the title, or `[`, hides the list. The button at the right, or `]`, hides the details. The browser remembers both. From 1280 px wide the details are a column, open from the start at 1600 px; below that the button opens them over the thread.
 
-From 1024 px wide you can pull the side panels wider: the list, the details, the open conversation and the list beside the map. Drag the panel's edge. A click on the edge goes to the widest and a second one back to the usual width, and Escape during a drag takes it back. The edge also takes the keyboard: the arrow keys move it, more with Shift, Home and End go to the narrowest and the widest, and Enter is the click. The browser keeps each width; in a smaller window a panel shows narrower and keeps what you chose.
+From 1024 px wide you can pull the side panels wider: the list, the details, the open conversation and the list beside the map. Drag the panel's edge. A click on the edge goes to the widest and a second one back to the usual width, and Escape during a drag takes it back. The edge also takes the keyboard: the arrow keys move it, more with Shift, Home and End go to the narrowest and the widest, and Enter is the click. The browser keeps each width; in a smaller window a panel shows narrower and keeps what you chose, also when a key there has nothing to move.
 
 ## Messages and conversations
 

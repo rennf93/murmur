@@ -2,7 +2,7 @@
    then the page. theme.js runs first. Plain ES modules, no build step.
    Security: agent text only ever reaches the DOM through textContent / text nodes. */
 
-import { $, MOD, el, elsewhere, h, hydrateIcons, signedOut } from './dom.js';
+import { $, MOD, el, h, hydrateIcons, signedOut } from './dom.js';
 import { lsSet, prefs } from './prefs.js';
 import { onRedraw, state } from './state.js';
 import { refreshTimes } from './format.js';
@@ -21,7 +21,7 @@ import { KEY as BIND, withKey } from './keymap.js';
 import { setCount, setProblems, tipRail, wireMore } from './rail.js';
 import { visit } from './cards.js';
 import { openComposer } from './compose.js';
-import { openNext, paintWaiting } from './waiting.js';
+import { paintWaiting, wirePill } from './waiting.js';
 import { buildPalFilters, buildPalette, findThreads, openPalette, palFilterVis, palKeys } from './palette.js';
 import { onKey } from './keys.js';
 import { watchNotices } from './notices.js';
@@ -59,11 +59,7 @@ function wireRail() {
 }
 function wireShell() {
   el.themeBtn.addEventListener('click', toggleTheme);
-  // A link to the next one, so a new tab works; a plain press takes the walk on. With a mouse the next press is a click too, so the
-  // letters are for the box; with a finger the keyboard would cover the message.
-  el.waitPill.addEventListener('click', (e) => { if (!elsewhere(e)) { e.preventDefault(); openNext(e.detail > 0 && !window.matchMedia('(pointer: coarse)').matches); } });
-  // The address may have changed since it was painted: its tooltip says where the press goes now.
-  for (const type of ['pointerenter', 'focus']) el.waitPill.addEventListener(type, paintWaiting);
+  wirePill(el.waitPill);
   document.addEventListener('click', clickThrough);
   mqDark.addEventListener('change', (e) => {
     let s = null;
