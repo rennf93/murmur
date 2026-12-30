@@ -2339,3 +2339,91 @@ describe('the Entire place', () => {
     expect(entire.here!()).toBe(true);
   });
 });
+
+describe('a window with its own content', () => {
+  const shown = async (o: object): Promise<{ ok: El; press: () => Promise<unknown>; answer: () => boolean | null; type: (v: string) => void }> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await open('entire', { value: null, at: null, asking: false });
+    const { el } = await import(new URL('../dashboard/dom.js', import.meta.url).href) as { el: Record<string, El> };
+    const nodes = { confirmLayer: new El('div'), confirmTitle: new El('h2'), confirmText: Object.assign(new El('p'), { after: () => undefined }),
+      confirmOk: new El('button'), confirmCancel: new El('button') };
+    Object.assign(el, nodes);
+    const windows = await import(new URL('../dashboard/windows.js', import.meta.url).href) as { confirmDialog: (o: object) => Promise<boolean> };
+    let answer: boolean | null = null;
+    void windows.confirmDialog(o).then((v) => { answer = v; });
+    const ok = nodes.confirmOk;
+    const press = async (): Promise<unknown> => (ok as unknown as { onclick: () => Promise<unknown> }).onclick();
+    return { ok, press, answer: () => answer, type: (v) => { field.value = v; field.listeners.input!(); } };
+  };
+  const field = Object.assign(new El('textarea'), { focus: () => undefined });
+  const body = (required: boolean): object => Object.assign(new El('div'), { querySelector: () => (required ? field : null), remove: () => undefined });
+
+  it('takes no press in its first 400 ms, and is red only when it says so', async () => {
+    const win = await shown({ title: 't', body: body(false), confirmLabel: 'Merge' });
+    await win.press();
+    await vi.advanceTimersByTimeAsync(399);
+    await win.press();
+    expect(win.answer()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await win.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([win.answer(), win.ok.classes.has('btn-danger'), win.ok.classes.has('btn-primary')]).toEqual([true, false, true]);
+  });
+
+  it('keeps its button off until the required field is filled', async () => {
+    field.value = '';
+    const win = await shown({ title: 't', body: body(true), danger: true });
+    expect([win.ok.disabled, win.ok.classes.has('btn-danger')]).toEqual([true, true]);
+    win.type('  ');
+    expect(win.ok.disabled).toBe(true);
+    win.type('the port');
+    expect(win.ok.disabled).toBe(false);
+  });
+
+  it('leaves a window without content as it was: red, and at once', async () => {
+    const win = await shown({ title: 't', text: 'gone for good' });
+    await win.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([win.answer(), win.ok.classes.has('btn-danger')]).toEqual([true, true]);
+  });
+});
+
+describe('a press on a review', () => {
+  it('sends one request with what was on screen, and stays off until a newer answer is', async () => {
+    let at = 1000;
+    let asking = false;
+    const sent: Array<{ do: string; seen: object; finding?: string }> = [];
+    const review = (): object => ({ value: { owner: 'ada', repo: 'harbor', number: 7, pr: 7, title: 't', branch: 'b', base: 'main', into: 'main', status: 'open',
+      head: 'c'.repeat(40), auto: false, past: false, stop: null, gates: [], beneath: [], may: {}, url: null, commits: 0, waiting: 0, threads: [],
+      memories: { list: [] }, made: { list: [] },
+      findings: { list: [{ id: 'f1', review: 'r1', text: 'x', status: 'resolved' }] } }, at, asking });
+    const got = await open('entire', (url: string) => {
+      if (url.includes('entire/act')) return { ok: true };
+      return url.includes('entire/review?') ? review() : { value: { rows: [], failed: [] }, at: 1, asking: false };
+    }, () => undefined, '', ['review', 'ada', 'harbor', '7']);
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, o?: { body?: string }) => {
+      if (o?.body) sent.push(JSON.parse(o.body) as never);
+      return real(url, o as never);
+    });
+    const reopen = (): El => got.host.find((n) => n.tag === 'button' && n.textContent === 'Reopen')[0]!;
+    const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+    const first = reopen();
+    first.listeners.click!();
+    first.listeners.click!();
+    await settle();
+    expect(sent).toEqual([{ do: 'reopen', owner: 'ada', repo: 'harbor', number: 7, review: 'r1', finding: 'f1', text: '',
+      seen: { head: 'c'.repeat(40), base: 'main', into: 'main', beneath: [] } }]);
+    expect(got.host.textContent).toContain('Reopened.');
+    expect(reopen().disabled).toBe(true);
+    [at, asking] = [2000, true];
+    got.page.refresh();
+    await settle();
+    expect(reopen().disabled).toBe(true);
+    asking = false;
+    const { redraw } = await import(new URL('../dashboard/state.js', import.meta.url).href) as { redraw: (part: string, value: string) => void };
+    redraw('entire', 'review/ada/harbor/7');
+    await settle();
+    expect(reopen().disabled).toBe(false);
+  });
+});

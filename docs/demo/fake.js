@@ -1517,8 +1517,38 @@ function asked(q, value) {
   const kept = DEMO === 'signed-out' || DEMO === 'slow';
   return { value: kept ? value : null, at: kept ? ago(25) : null, asking: false, trouble: { why: DEMO, text: TROUBLES[DEMO] } };
 }
-const demoReviews = (q) => asked(q, { rows: reviewRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] });
+// Merged ones leave the list, and an approved one no longer waits.
+const openRows = () => reviewRows().filter((r) => !decided[r.number]?.merged).map((r) => (decided[r.number]?.approved ? { ...r, approval: false } : r));
+const demoReviews = (q) => asked(q, { rows: openRows(), failed: DEMO === 'failed' ? [{ project: 'juno', text: 'Forbidden' }] : [] });
 const gate = (key, state, says, more) => ({ key, state, blocking: true, says, ...more });
+// What the account may do with each, in Entire's word; every other review offers nothing.
+const MAY = { 83: ['approve', 'request'], 84: ['merge', 'request'], 61: ['merge'], 40: ['ready'], 52: ['approve'], 71: ['approve'], 90: ['approve'] };
+// What the owner has decided in this demo, by number.
+const decided = {};
+function afterDecisions(v) {
+  const d = decided[v.number];
+  if (!d) return v;
+  const gates = v.gates.map((g) => (g.key === 'approvals' && d.approved !== undefined ? { ...g, state: d.approved ? 'passed' : 'waiting',
+    says: d.approved ? 'Approved.' : 'One approval is still missing.', done: d.approved ? 1 : 0, by: d.approved ? [{ login: 'renn', you: true }] : [] } : g));
+  const stop = d.approved && v.stop?.key === 'approvals' ? null : v.stop;
+  const may = d.approved === undefined ? v.may : { ...v.may, approve: !d.approved, withdraw: d.approved, merge: d.approved && !stop };
+  return { ...v, gates, stop, may: d.ready ? { ...may, ready: false } : may, draft: v.draft && !d.ready, status: d.merged ? 'merged' : v.status,
+    findings: { list: v.findings.list.map((f) => ({ ...f, status: d[f.id] ?? f.status })) } };
+}
+/** 52 has moved since it was looked at, 71 does not answer, 90 is never answered at all. */
+function demoAct(_q, b) {
+  if (b.number === 52) return { ok: false, why: 'moved', head: '1a2b3c4' + '0'.repeat(33), text: 'the branch moved' };
+  if (b.number === 71) return { ok: false, why: 'slow', text: 'Entire did not answer in 30 s', unsure: true };
+  if (b.number === 90) return new Promise(() => {});
+  const d = decided[b.number] ??= {};
+  d.at = Date.now();
+  if (b.finding) d[b.finding] = { resolve: 'resolved', dismiss: 'dismissed', reopen: 'open' }[b.do];
+  else if (b.do === 'approve' || b.do === 'withdraw') d.approved = b.do === 'approve';
+  else if (b.do === 'ready') d.ready = true;
+  else if (b.do === 'merge') d.merged = true;
+  const told = b.finding ? {} : { told: 'web-builder' };
+  return { ok: true, ...(b.do === 'merge' ? { into: b.seen.into } : {}), ...told };
+}
 // Number 83 has something in every part, 84 nothing anywhere.
 function demoDetail(r) {
   const full = r.number === 83;
@@ -1531,17 +1561,21 @@ function demoDetail(r) {
     gate('up_to_date', 'skipped', 'Not asked for on this branch.', { blocking: false }),
   ];
   const merged = r.number === MERGED[0];
-  const stop = r.conflict === 'conflicting' ? { why: 'conflict' } : full ? { why: 'gate', key: 'approvals' } : null;
+  const draft = r.number === 40;
+  const stop = draft ? { why: 'draft' } : r.conflict === 'conflicting' ? { why: 'conflict' } : full ? { why: 'gate', key: 'approvals' } : null;
+  const may = (what) => !merged && (MAY[r.number] ?? []).includes(what);
   const list = (items) => ({ list: full ? items : [] });
   return {
     owner: r.owner, repo: r.repo, repoId: '01HZ0000000000000000000050', region: 'us', number: r.number, pr: r.pr, title: r.title, branch: r.branch, base: 'main',
-    into: r.number === 61 ? 'release/2.4' : 'main', auto: r.number === 86, status: merged ? 'merged' : 'open', head: 'ed5bebe' + String(r.number).padStart(33, '0'), draft: false,
+    into: r.number === 61 ? 'release/2.4' : 'main', auto: r.number === 86, status: merged ? 'merged' : 'open', head: 'ed5bebe' + String(r.number).padStart(33, '0'), draft,
     conflict: r.conflict, stop, github: null, gates,
-    may: { approve: full, withdraw: false, request: full, ready: false, merge: !stop, memories: true }, past: false,
+    may: { approve: may('approve'), withdraw: false, request: may('request'), ready: may('ready'), merge: may('merge'), memories: true }, past: r.number === 88,
     url: 'https://entire.com/gh/ada/' + r.repo + '/trails/' + r.number,
     beneath: r.number === 61 ? [{ number: 60, pr: 76, title: 'Berth sizes' }] : [],
     findings: list([{ id: '01HZ0000000000000000000071', review: '01HZ0000000000000000000072', text: 'The table of tides is read again for every row.',
-      severity: 'medium', file: 'src/tides.ts', line: 42, status: 'resolved', reason: 'Read once now.', by: 'Code review' }]),
+      severity: 'medium', file: 'src/tides.ts', line: 42, status: 'resolved', reason: 'Read once now.', by: 'Code review' },
+    { id: '01HZ0000000000000000000073', review: '01HZ0000000000000000000072', text: 'A harbor without a zone shows UTC and does not say so.',
+      severity: 'low', file: 'src/tides.ts', line: 61, status: 'open', reason: null, by: 'Code review' }]),
     memories: list([{ id: 'fact:' + '1'.padStart(24, '0'), repo: r.owner + '/' + r.repo, text: 'Tide times are stored in UTC and shown in the harbor\'s own zone.',
       kind: 'invariant', at: ago(IN_HOUR), status: 'active', next: null, kept: true, here: false, online: true, commit: null, session: null }]),
     made: none ? { list: [] } : { list: r.sessions.map((handle) => ({ handle, name: handle, commits: 11 })) },
@@ -1553,7 +1587,8 @@ function demoDetail(r) {
 function demoReview(q) {
   const row = [...reviewRows(), ...[...OPEN, MERGED].map(reviewRow)].find((r) => r.repo === q.get('repo') && r.number === Number(q.get('number')));
   if (!row && !TROUBLES[DEMO]) return { value: null, at: null, asking: false, trouble: { why: 'refused', text: 'not found' } };
-  return asked(q, row ? demoDetail(row) : null);
+  const answer = asked(q, row ? afterDecisions(demoDetail(row)) : null);
+  return decided[row?.number]?.at ? { ...answer, at: decided[row.number].at } : answer;
 }
 
 /* ---------- the routes ---------- */
@@ -1593,7 +1628,7 @@ const ROUTES = {
   'GET /api/entire/memories': () => ({ value: null, at: null, asking: false }),
   'GET /api/entire/memory': () => ({ value: null, at: null, asking: false, trouble: { why: 'unknown', text: 'search for this memory again' } }),
   'GET /api/entire/agents': () => ({ value: { repos: [], sessions: [], brain: true, failed: [] }, at: ago(1), asking: false }),
-  'POST /api/entire/act': () => ({ ok: true }),
+  'POST /api/entire/act': demoAct,
   'POST /api/entire/look': entireLook,
   'POST /api/entire/plan': (_q, b) => ({ writes: entireWrites(entireChecked(b)) }),
   'POST /api/entire': (_q, b) => entireWrite(b),
@@ -1690,7 +1725,7 @@ window.fetch = async (path, o = {}) => {
     need(route, 'unknown message type: ' + url.pathname.slice(5));
     if (o.method === 'POST') window.murmurTags ??= await import('./tags.js');
     if (url.pathname === '/api/handoff') window.murmurHandoff ??= await import('./handoff-text.js');
-    const out = route(url.searchParams, o.body ? JSON.parse(o.body) : {});
+    const out = await route(url.searchParams, o.body ? JSON.parse(o.body) : {});
     if (o.method === 'POST') save();
     return answer(200, out);
   } catch (e) {

@@ -39,6 +39,7 @@ murmur sends none of your text anywhere until you turn something on. The assista
 | **Search the Entire Brain** | Nowhere | It reads the Brain on this computer |
 | **Search Entire online** | Entire | The words of a search, yours or a session's, and the names of repositories |
 | The **Entire** page of the dashboard, when somebody opens or refreshes it | Entire | Ids and names of repositories, branch names and review numbers |
+| A button on a review or a finding on that page | Entire | The decision, the commit it is about, and what you wrote with it |
 | **Entire**, record, with a `private` or `code` repository | The Git repository you picked for its checkpoints | [Checkpoints](#recording-with-entire): whole conversations, file contents included |
 
 With **Search Entire online** on, a session's own `murmur_search` can send its words to Entire: when no message has every word, or when it asks with `deep`.
@@ -85,6 +86,10 @@ Commits, titles and the answers about them are kept in the database (0600). A se
 - `dashboard.json` in the murmur home (0600) holds the port, the name, the sharing switch and only SHA-256 hashes of keys and open codes. A key or code is never written in clear to a file, log or command line, except the forwarding page (0600), which holds its code for at most a minute, and the typed code the command prints on the terminal, so that output, or a file it is redirected to, holds a code that works for up to 10 minutes.
 - A key lasts until it is signed out or goes unused for 30 days. Settings, Access shows when each was last used (to within an hour). A computer clock set forward by 30 days or more therefore signs every browser out.
 - The address, sharing, start with the computer, new codes and signing other browsers out work only from the computer itself.
+
+### Deciding on reviews
+
+Every signed-in browser, the phone included, can approve and merge in your name on the **Entire** page, with the `entire` login of the computer that runs murmur. Signing that browser out, or turning sharing off for another device, ends it. Plain HTTP on the home network does not protect the browser's key (see below), so someone who copied it can do the same. Tailscale encrypts the way in.
 
 ### What plain HTTP does not protect
 
