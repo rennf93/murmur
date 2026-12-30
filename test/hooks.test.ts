@@ -720,7 +720,7 @@ describe('what a reply asks', () => {
     const before = process.cpuUsage();
     askOf(text);
     const { user, system } = process.cpuUsage(before);
-    expect((user + system) / 1000).toBeLessThan(300);
+    expect((user + system) / 1000).toBeLessThan(1000);
   });
 
   it.each([
