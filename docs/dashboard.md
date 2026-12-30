@@ -399,7 +399,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 ![The Sessions page](assets/dashboard/sessions-light.webp#only-light)
 ![The Sessions page](assets/dashboard/sessions-dark.webp#only-dark)
 
-Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known. **Direct channel**, where it has one, opens what only you and it wrote.
+Click a session for its page: what waits for it, its details, groups and threads. **Session ID** is the CLI's own, with a button that copies it. **Compacted** says how often its context window was compacted, that is, the older part replaced by a summary, and **Context** how many tokens it held at its newest answer; each is left out where it is not known, as a Hummin session's **Context** is between a compaction and its next answer. **Direct channel**, where it has one, opens what only you and it wrote.
 
 - **Rename** gives it a new name. Its messages and groups move with it, and the new name stays. The name of an offline session merges the two, after a question.
 - **Change**, beside **Role**, says what it is for.

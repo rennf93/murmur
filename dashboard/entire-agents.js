@@ -26,7 +26,7 @@ export function headline({ repos, failed }) {
 // Rounded down, so a marked repository never reads as 90%.
 export const percent = (r) => Math.floor((r.recorded * 100) / r.commits) + '%';
 
-const DAY = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 export const memoriesSays = (m) => (m === null ? 'not known' : m.added + (m.since ? ' since ' + DAY.format(Date.parse(m.since)) : ''));
 
 /** Null when there is a time to show. Brain that said nothing is not Brain that was never asked. */

@@ -266,10 +266,10 @@ describe('the export of the tree', () => {
 
 describe('what an export says of compactions', () => {
   it('carries the count and the context, and nothing where neither is known', () => {
-    const peers = [peer('ann', { compactions: 3, context: 184000 }), peer('bob', { compactions: 0, context: 9 }), peer('cat')];
+    const peers = [peer('ann', { compactions: 3, context: 184000 }), peer('bob', { compactions: 0, context: 9 }), peer('cat'), peer('dee', { compactions: 1, context: 0 })];
     const found = tables.sessionSheet({}, { now: 10, groups: [] }, 'Sessions', peers) as { columns: Array<{ name: string }>; rows: unknown[][] };
     const at = found.columns.findIndex((c) => c.name === 'Compacted');
-    expect(found.rows.map((r) => r.slice(at, at + 2))).toEqual([[3, 184000], [null, 9], [null, null]]);
+    expect(found.rows.map((r) => r.slice(at, at + 2))).toEqual([[3, 184000], [null, 9], [null, null], [1, null]]);
   });
 });
 

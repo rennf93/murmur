@@ -23,7 +23,8 @@ export interface AgentRepo {
   recorded: number;
   // Checkpoints that wait for the next push; null when it cannot be said.
   waiting: number | null;
-  // New in the last 7 days; since is the first day counted from (YYYY-MM-DD) while there are fewer than 7. Null when Brain did not say.
+  // New in the last 7 days. since (YYYY-MM-DD) is the day counted from where that is not the last 7 days: a younger first count,
+  // or an older one with something new since. Null when Brain did not say.
   memories: { added: number; since: string | null } | null;
   // When Brain was last asked here.
   asked: number | null;
@@ -66,7 +67,8 @@ type Counts = Record<string, Record<string, number>>;
 
 const dayOf = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
-// Brain dates no memory, so one count per repository and day is kept here, eight days of it. Returns what is kept.
+// Brain dates no memory, so one count per repository and day is kept here: the last 7 days and, as the base, the newest one
+// from 7 or more days ago. Returns what is kept.
 function keep(home: string, counts: Map<string, number>): Counts {
   const today = dayOf(Date.now());
   const oldest = dayOf(Date.now() - WEEK * DAY_MS);
@@ -80,7 +82,9 @@ function keep(home: string, counts: Map<string, number>): Counts {
     }
     const kept: Counts = {};
     for (const repo of new Set([...Object.keys(had), ...counts.keys()])) {
-      const days = Object.entries(fieldsOf(had[repo])).filter((d): d is [string, number] => d[0] >= oldest && d[0] <= today && typeof d[1] === 'number');
+      const counted = Object.entries(fieldsOf(had[repo])).filter((d): d is [string, number] => d[0] <= today && typeof d[1] === 'number');
+      const base = counted.map((d) => d[0]).filter((day) => day <= oldest).sort().at(-1) ?? oldest;
+      const days = counted.filter((d) => d[0] >= base);
       const now = counts.get(repo);
       const all = Object.fromEntries(now === undefined ? days : [...days, [today, now]]);
       if (Object.keys(all).length > 0) kept[repo] = all;
@@ -91,7 +95,10 @@ function keep(home: string, counts: Map<string, number>): Counts {
 
 function added(days: Record<string, number>, now: number): NonNullable<AgentRepo['memories']> {
   const first = Object.keys(days).sort()[0]!;
-  return { added: Math.max(0, now - days[first]!), since: first === dayOf(Date.now() - WEEK * DAY_MS) ? null : first };
+  const oldest = dayOf(Date.now() - WEEK * DAY_MS);
+  const count = Math.max(0, now - days[first]!);
+  // Nothing new since longer ago is also nothing new in 7 days.
+  return { added: count, since: first === oldest || (first < oldest && count === 0) ? null : first };
 }
 
 async function ownCommits(dir: string, set: EntireOptions): Promise<{ commits: number; recorded: number }> {
