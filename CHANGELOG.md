@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
 ### Added
 
 - Send files and pictures. On the dashboard, the paperclip in every message box chooses them, and you can paste them or drop them on the box or its thread; a phone offers its camera. A message shows pictures under its text, other files by name, and a thread's details list them all under **Attached**. Photos are made smaller before they go up, without the place they were taken. A text file that looks like it holds a key is asked about first. From a terminal, `murmur send` and `murmur reply` take `--file <path>`, and `murmur file <id>` prints where a file is, fetching it from a broker on another machine. A message takes 5 files of up to 10 MB each, and the broker keeps 1 GB in all, in `files/` in its home folder. Nothing that was sent is deleted by itself; what was uploaded and never sent goes after a day. Before a file goes that may still say where it was taken (a photo the browser cannot redraw, a video), the dashboard asks. Update murmur on every machine before files are sent across.
@@ -709,7 +711,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/rennf93/murmur/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/rennf93/murmur/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/rennf93/murmur/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/rennf93/murmur/compare/v0.17.2...v0.18.0
