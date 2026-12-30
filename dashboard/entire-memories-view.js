@@ -279,8 +279,7 @@ export function memoriesTab(host, tabs) {
     const mine = address();
     try {
       const answer = await api('/api/entire/memories?' + mine + (again ? '&again=1' : ''));
-      if (mine !== address()) return undefined;
-      if (older(answer, got)) return undefined;
+      if (mine !== address() || older(answer, got)) return undefined;
       got = answer;
       failed = null;
     } catch (e) {
