@@ -1131,7 +1131,7 @@ a.btn { text-decoration: none; }
 .who-name { display: block; font-weight: 500; text-align: left; color: inherit; text-decoration: none; }
 .who-name:hover { text-decoration: underline; text-underline-offset: 0.1875rem; }
 /* A name, a picture or a number inside other text that leads to its page: it looks as before until it is pointed at. */
-.who-link { color: inherit; text-decoration: none; }
+.who-link, .face-link { color: inherit; text-decoration: none; }
 .who-link:hover, .kpi-num:hover { text-decoration: underline; text-underline-offset: 0.1875rem; }
 .face-link { flex: none; align-self: flex-start; border-radius: 50%; }
 .face-link > .av { display: flex; }
@@ -1875,3 +1875,5 @@ button.sr-old { cursor: pointer; }
 @media (min-width: 768px) and (max-width: 1023.98px) { .tbl .cmp-cell { display: none; } .cmp-mid { display: block; font-size: 0.75rem; white-space: nowrap; } }
 @media (min-width: 768px) and (max-width: 1023.98px) { .cmp-mid .cmp { flex-direction: row; gap: 0.375rem; } }
 @media (max-width: 767.98px) { .cmp { flex-direction: row; gap: 0.375rem; } .tbl td.cmp-cell:has(.cmp:empty) { display: none; } }
+/* A small tablet has no room for the machine either: the tip of the line under the name says it. */
+@media (min-width: 768px) and (max-width: 899.98px) { .ses .tbl .mch { display: none; } }

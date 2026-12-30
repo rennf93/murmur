@@ -160,13 +160,13 @@ const actButton = (p) => h('button', { type: 'button', class: 'icon-btn sm', 'da
 const cell = (label, cls, ...kids) => h('td', { 'data-l': label, class: cls || null }, kids);
 function sessionRow(p) {
   // Where the table has no room for the folder's column, it goes before what the line under the name says.
-  const who = whoBox(p, h('small', { class: 'clip fold-mid', tip: p.cwd ? p.cwd + ' \u00b7 ' + underName(p) : null,
+  const who = whoBox(p, h('small', { class: 'clip fold-mid', tip: [p.machine && machineOf(p.machine), p.cwd, underName(p)].filter(Boolean).join(' \u00b7 '),
     text: (p.cwd ? baseName(p.cwd) : 'Unknown folder') + ' \u00b7 ' + underName(p) }));
   const row = h('tr', { class: view.picked.has(p.handle) ? 'on' : null },
     h('td', { class: 'pick-cell' }, pickBox(p)),
     h('td', { class: 'who-cell' }, who.node, h('div', { class: 'cmp-mid' }, compactedBox(p))),
     cell('State', 's-cell', stateCell(p)),
-    cell('Machine', null, machineText(p)),
+    cell('Machine', 'mch', machineText(p)),
     cell('Folder', 'xl', folderText(p)),
     cell('Groups', null, groupBadges(p)),
     cell('Unanswered', 'r', meter(p)),
@@ -200,7 +200,7 @@ const asCards = (list) => [h('label', { class: 'card-all' }, selectAll(list, 'cb
 function asTable(list) {
   const th = (text, cls) => h('th', { class: cls || null, scope: 'col' }, text);
   return h('table', { class: 'tbl' }, h('thead', null, h('tr', null, th(selectAll(list, 'cb'), 'pick-cell'),
-    th('Session'), th('State'), th('Machine'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
+    th('Session'), th('State'), th('Machine', 'mch'), th('Folder', 'xl'), th('Groups'), th('Unanswered', 'r'),
     h('th', { class: 'r cmp-cell', scope: 'col', 'aria-sort': view.sort ? 'descending' : null }, sortButton('th-sort')),
     th(h('span', { class: 'sr-only', text: 'Actions' })))), h('tbody', null, list.map(sessionRow)));
 }

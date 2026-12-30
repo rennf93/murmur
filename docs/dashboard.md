@@ -160,9 +160,9 @@ The answers to press depend on the message:
 | The message | Buttons | The session gets |
 |---|---|---|
 | Ends with a line such as `CHOICE: Merge \| Wait \| Drop`: 2 to 6 options of at most 40 characters | One for each option | `CHOICE Merge` |
-| Asks something that a yes answers | **Yes**, **No** | `AGREE yes`, `DISAGREE no` |
-| Is no question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
-| Asks what, which, when, where, who, why, how, or one thing or another | None, only **Answer** | What you write |
+| A question that a yes answers | **Yes**, **No** | `AGREE yes`, `DISAGREE no` |
+| Of another kind, or no question | **Approve**, **Reject** | `AGREE approved`, `DISAGREE rejected` |
+| A question with what, which, when, where, who, why, how or or in it, or options that do not fit on buttons | None, only **Answer** | What you write |
 
 A press does not send at once: the button counts down from 5 seconds. **Undo** takes it back and nothing is sent, **Add words** opens the box with the answer filled in, and a second press sends it now. If you leave the page, it is sent. One answer counts down at a time: a press on another message sends the first. The same buttons stand under each message in **Needs attention** on Overview.
 
