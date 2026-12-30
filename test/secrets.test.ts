@@ -68,7 +68,10 @@ describe('one list of what looks like a key', () => {
       return user + system;
     };
     // Against an eighth of it, so that the speed of the computer does not count: 8 times the time, and 64 where a pattern starts over at each character.
-    expect(spent(180_000) / spent(22_500)).toBeLessThan(24);
+    const whole = spent(180_000);
+    expect(whole / spent(22_500)).toBeLessThan(24);
+    // And ten times what it usually takes, for what makes every character dearer.
+    expect(whole / 1000).toBeLessThan(2500);
   });
 });
 

@@ -2045,7 +2045,8 @@ describe('what the thread pages and the tree read', () => {
     fill(1200, 10_000, { threads: 75, messages: 625 });
     const { found, spent } = read();
     expect([found.threads.length, found.threadsTotal]).toEqual([500, 1200]);
-    // The time for 16 times the messages, so that the speed of the computer does not count.
+    // The time for 16 times the messages, so that the speed of the computer does not count, and a loose half second a read for what makes every row dearer.
     expect(spent / part.spent).toBeLessThan(24);
+    expect(spent / 5 / 1000).toBeLessThan(500);
   });
 });
