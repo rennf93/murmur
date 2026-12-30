@@ -2060,6 +2060,7 @@ button.sr-old { cursor: pointer; }
   /* As wide with no review open, so a label never stands a screen away from its title. */
   .en-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
   .en-review { position: sticky; top: 1rem; max-height: calc(100dvh - 6rem); overflow-y: auto; }
+  .en-review:has(> .empty) { display: block; }
   .en-back { display: none !important; }
 }
 @media (max-width: 1279.98px) { .en-open .en-list { display: none; } }

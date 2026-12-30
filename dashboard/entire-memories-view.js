@@ -224,7 +224,7 @@ function panel(host, head, form) {
 
 /** The field and the filters. `query` and `rows` give what stands now. */
 function filters({ query, rows, narrow, submit }) {
-  const box = h('input', { type: 'search', 'aria-label': 'Search memories', placeholder: 'Search memories, then press Enter', autocomplete: 'off',
+  const box = h('input', { type: 'search', 'aria-label': 'Search memories', placeholder: 'Search, then press Enter', autocomplete: 'off',
     maxlength: '300' });
   box.value = query().q;
   const sorted = (values) => [...new Set(values.filter(Boolean))].sort();
@@ -245,7 +245,10 @@ function filters({ query, rows, narrow, submit }) {
 
 /** Under the field: what was found, or why nothing is there. */
 function results(query, got, failed, search) {
-  if (!query.q) return h('p', { class: 'en-note muted', text: 'Search the memories of your repositories, on this computer and online.' });
+  if (!query.q) {
+    return [h('p', { class: 'en-note', text: 'Search the memories of your repositories, on this computer and online.' }),
+      h('p', { class: 'en-note muted', text: egressSays() })];
+  }
   if (failed && !got) return failure(failed, () => search());
   const value = got?.value;
   const trouble = got && !got.asking ? banner(got) : null;
@@ -311,6 +314,7 @@ export function memoriesTab(host, tabs) {
     head.asked.textContent = query.q ? askedSays(got, failed) : '';
     repos.textContent = query.repo ? shortRepo(query.repo) : 'All repositories';
     kinds.textContent = query.kind || 'Any kind';
+    egress.hidden = !query.q;
     egress.textContent = egressSays(got?.value);
     draw(body, JSON.stringify([address(), got, failed?.message]), () => results(query, got, failed, search));
   }

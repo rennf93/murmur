@@ -1,6 +1,6 @@
 /* Entire: the open reviews, and one of them beside the list. Entire is asked when the page opens, on Refresh and when the
    server says there is more, never by a timer. */
-import { el, elsewhere, h, icon, sk, skRow } from '../dom.js';
+import { el, elsewhere, empty, h, icon, sk, skRow } from '../dom.js';
 import { onRedraw, state } from '../state.js';
 import { ago, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
 import { api } from '../api.js';
@@ -240,7 +240,8 @@ function detail(v) {
 }
 
 function reviewBody() {
-  if (!current) return [];
+  // Only a wide screen shows it, beside a list there is something to pick from.
+  if (!current) return rows().length ? empty('branch', 'No review selected', 'Pick a review from the list.') : [];
   const asked = reviews.get(keyOf(current));
   const back = inner(entire(), { class: 'en-back lk', 'data-k': 'back', tip: 'Back to the list' }, icon('left', 's'), 'All reviews');
   if (asked?.value) return [back, banner(asked), detail(asked.value)];
@@ -267,7 +268,7 @@ function paint() {
     return;
   }
   draw(parts.body, JSON.stringify([list, words, [...opened], key, peers, asks]), listBody);
-  const shown = [key, key && reviews.get(key), key && failed.get(key)?.message, key && decideSig(key), list, peers, asks];
+  const shown = key ? [key, reviews.get(key), failed.get(key)?.message, decideSig(key), list, peers, asks] : [rows().length > 0];
   draw(parts.review, JSON.stringify(shown), reviewBody);
 }
 

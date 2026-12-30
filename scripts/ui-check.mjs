@@ -837,6 +837,22 @@ const HELD = `(() => {
   }
   if (document.querySelector('.en-list').textContent.includes('Nothing needs you')) throw new Error('it says that nothing needs you before it knows');
 })()`;
+// Beside the list a wide screen says what to do; a narrow one shows the list alone.
+const NONE_PICKED = `(() => {
+  const shown = !!document.querySelector('.en-review .empty')?.checkVisibility();
+  if (shown !== (innerWidth >= 1280)) throw new Error('No review selected is ' + (shown ? 'there' : 'missing') + ' at ' + innerWidth);
+})()`;
+// Before the first search: what to do stands above the fine print, and the field's hint is not cut.
+const FIRST_SEARCH = `(() => {
+  const said = [...document.querySelectorAll('.en-mems .en-note')].filter((n) => n.checkVisibility()).map((n) => n.textContent.split(' ')[0]).join();
+  if (said !== 'Search,Your') throw new Error('it says: ' + said);
+  const box = document.querySelector('.en-mems input[type=search]');
+  const css = getComputedStyle(box);
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = css.font;
+  const [needs, has] = [pen.measureText(box.placeholder).width, box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)];
+  if (needs > has) throw new Error('the hint is cut: ' + Math.round(needs) + ' px in ' + Math.round(has));
+})()`;
 const MANY = `(() => {
   const n = document.querySelectorAll('.en-row').length;
   if (n !== 63) throw new Error(n + ' rows, not 63');
@@ -1037,6 +1053,7 @@ const MEMORY_STATES = [
   ['entire-mem-noegress', 'entire/memories?q=a&demo=noegress', '.en-mem', [`press:${MEM(1)} .en-mem-text`, `${MEM(1)} .note-l a`, `no:.en-acts`]],
   ['entire-mem-long', 'entire/memories?q=a&demo=long', '.en-mem', [`press:${MEM(90)} .en-mem-text`, `${MEM(90)} .en-acts`,
     `press:${MEM(90)} [data-k^="retract:"]`, '#confirm-layer.open .en-old', IN_VIEW]],
+  ['entire-mem-first', 'entire/memories', '.en-mems .en-note', ['size:320', 'run:' + FIRST_SEARCH]],
   ['entire-mem-asking', 'entire/memories?q=a&demo=asking', '.en-mem', ['.en-found']],
   ['entire-mem-held', 'entire/memories?q=a&demo=held', '.en-mems .sk-row', []],
   ['entire-mem-failed', 'entire/memories?q=a&demo=failed', '.en-wrong', ['press:.en-wrong summary', '.en-wrong[open] p']],
@@ -1229,6 +1246,7 @@ const STATES = [
   ['entire-asks', 'entire/review/ada/shop-api/86', '.en-row', ['.en-ask a']],
   ['entire-merged', 'entire/review/ada/harbor/33', '.en-row', ['run:' + MERGED]],
   ['entire-except', 'entire?demo=except', '.en-row', ['run:' + EXCEPT, 'press:.en-except button', '[data-k="g:updates"][aria-expanded="true"]']],
+  ['entire-none-picked', 'entire', '.en-row', ['run:' + NONE_PICKED]],
   ['entire-search', 'entire', '.en-row', ['run:' + SEARCH, '[data-k="g:quiet"][aria-expanded="true"]']],
   ['entire-review', 'entire/review/ada/harbor/83', '.en-review .en-stop', []],
   ['entire-back', 'entire', '.en-row', ['press:.en-main', '.en-review .en-stop', 'run:history.back()', 'run:' + BACK]],
