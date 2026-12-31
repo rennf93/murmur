@@ -14,7 +14,7 @@ import { groupCall } from './store.js';
 import { followGroup, renameThread } from './thread-head.js';
 import { holdKeys, lendThread, returnThread } from './thread.js';
 import { openConversation } from './compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, follow, groupOf, layoutSwitch, meter, muted, none, note, rowLink } from './rows.js';
+import { OLD, cut, draw, failure, follow, groupOf, layoutSwitch, meter, muted, none, note, rowLink, stateWord } from './rows.js';
 import { prefs } from './prefs.js';
 import { closeWin, win } from './new-group.js';
 import { addable } from './group-facts.js';
@@ -242,9 +242,9 @@ export function decisionsTab(at) {
 /** A member's state; one that is gone says since when, and how much waits for it. */
 function stateOf(p) {
   const since = peerSince(p);
-  const dot = h('i', { class: 'dotp ' + p.presence });
+  const dot = h('i', { class: 'dotp ' + p.presence + (p.stopped ? ' stopped' : '') });
   if (p.presence !== 'offline' || since == null) {
-    return h('span', { class: 'pres' }, dot, STATE_WORD[p.presence] || p.presence, since != null ? timeEl(since, 'muted num', true) : null);
+    return h('span', { class: 'pres', tip: p.stopped }, dot, stateWord(p), since != null ? timeEl(since, 'muted num', true) : null);
   }
   const waits = p.backlog ? [', ', h('a', { class: 'who-link', href: session(p.handle), tip: 'See what waits for it',
     text: plural(p.backlog, 'message waits', 'messages wait') })] : null;
@@ -317,8 +317,8 @@ export function membersTab(at) {
       return Object.assign(p, { archived: p.archived || (g.archived || []).includes(hd) });
     });
     const found = addable(state.peers, state.groups, g.members);
-    const sig = JSON.stringify([name, prefs.layout.members, found.map((p) => [p.handle, p.display, p.presence, p.cwd]),
-      peers.map((p) => [p.handle, p.display, p.presence, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
+    const sig = JSON.stringify([name, prefs.layout.members, found.map((p) => [p.handle, p.display, p.presence, p.stopped, p.cwd]),
+      peers.map((p) => [p.handle, p.display, p.presence, p.stopped, peerSince(p) && Math.round(peerSince(p) / 60000), p.client, p.machine,
         p.unanswered, p.backlog, p.archived])]);
     draw(body, sig, () => [peers.length ? memberList(peers, removeButton) : none('No members yet.'),
       joiners(found, name, (hd) => change('add', hd, 'Added ' + nameOf(hd), () => picker.input.focus()))]);

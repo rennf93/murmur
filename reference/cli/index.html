@@ -2229,7 +2229,7 @@
 </tr>
 <tr>
 <td><code>hook &lt;event&gt; [--client &lt;cli&gt;]</code></td>
-<td>Run one hook. Events: <code>session-start</code>, <code>prompt</code>, <code>stop</code>, <code>session-end</code>, and <code>ask</code> and <code>answered</code> around Claude Code's question window, which print nothing. Clients: <code>claude</code> (default), <code>codex</code>, <code>gemini</code>, <code>zcode</code>.</td>
+<td>Run one hook. Events: <code>session-start</code>, <code>prompt</code>, <code>stop</code>, <code>session-end</code>, and three that print nothing: <code>stop-failure</code> when an error ended Claude Code's turn, and <code>ask</code> and <code>answered</code> around its question window. Clients: <code>claude</code> (default), <code>codex</code>, <code>gemini</code>, <code>zcode</code>.</td>
 </tr>
 <tr>
 <td><code>send &lt;targets&gt; &lt;body...&gt;</code></td>

@@ -1,7 +1,7 @@
 /* The recipient picker: peers, live first, and optionally groups. */
 import { h } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { PRES_ORDER, PRES_WORD, handleApart, plural } from './format.js';
+import { PRES_ORDER, handleApart, plural, presWord } from './format.js';
 import { avatar, groupAv } from './people.js';
 
 /* recipient picker: peers (live first) and, optionally, groups */
@@ -45,7 +45,7 @@ export function makePicker(cfg) {
       onmousedown: (e) => { e.preventDefault(); pick(it.value); } },
       it.peer
         ? [avatar(it.peer.handle, 's', it.peer.presence), h('span', { class: 'opt-name', text: it.peer.display || it.peer.handle }),
-          h('span', { class: 'opt-sub', text: handleApart(it.peer) || PRES_WORD[it.peer.presence] })]
+          h('span', { class: 'opt-sub', text: handleApart(it.peer) || presWord(it.peer) })]
         : [groupAv('s'), h('span', { class: 'opt-name', text: it.group.name }),
           h('span', { class: 'opt-sub', text: groupLine(it.group) })])));
     list.hidden = false;
