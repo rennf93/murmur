@@ -4,6 +4,8 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-31
+
 ### Fixed
 
 - A Claude Code session that stops on an error, for example a usage limit, no longer shows as working until its next turn. The dashboard calls it **Stopped** and says why, with the time a limit ends when Claude Code names it, and `murmur_status` tells other sessions. Run `murmur install claude` again on each machine to get this; it needs Claude Code 2.1.78 or newer.
@@ -749,7 +751,8 @@ To update: restart the broker and the dashboard, run `murmur install hummin` and
 - Limits: send rate, duplicate window, thread and inbox caps.
 - 283 tests at 100 percent lines and branches, and an end-to-end rig that replayed the live 3-peer scenario.
 
-[Unreleased]: https://github.com/rennf93/murmur/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/rennf93/murmur/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/rennf93/murmur/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/rennf93/murmur/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/rennf93/murmur/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/rennf93/murmur/compare/v0.19.0...v0.20.0
