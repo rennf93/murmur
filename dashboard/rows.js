@@ -119,6 +119,7 @@ export async function load(host) {
   }
 }
 export const STATE_WORD = { busy: 'Working', idle: 'Idle', online: 'Online', offline: 'Offline', 'presumed-offline': 'Offline' };
+export const stateWord = (p) => (p.stopped ? 'Stopped' : STATE_WORD[p.presence] || p.presence);
 export const CAP = 200; // waiting messages at which the broker refuses more
 export function meter(p, words) {
   const open = p.unanswered ?? p.unread ?? 0;

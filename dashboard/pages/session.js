@@ -14,7 +14,7 @@ import { avatar, groupTip, nameLink } from '../people.js';
 import { groupCall, loadGroups, loadStatus } from '../store.js';
 import { openComposer } from '../compose.js';
 import { toList } from '../jump.js';
-import { CAP, OLD, STATE_WORD, cut, draw, failure, follow, load, loaded, meter, muted, none, skeleton, twin } from '../rows.js';
+import { CAP, OLD, cut, draw, failure, follow, load, loaded, meter, muted, none, skeleton, stateWord, twin } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, post, sessions, setRepaint } from '../session-actions.js';
 import { PAGE, TABLE, downloadBtn } from '../download.js';
 import { start } from '../frame.js';
@@ -321,11 +321,11 @@ function paintSession(error) {
   one.born = p.createdAt;
   nodes.all.hidden = false;
   nodes.gone.hidden = true;
-  draw(nodes.av, p.handle + p.presence, () => { const a = avatar(p.handle, 'l', p.presence); a.classList.add('hero'); return a; });
+  draw(nodes.av, p.handle + p.presence + !!p.stopped, () => { const a = avatar(p.handle, 'l', p.presence); a.classList.add('hero'); return a; });
   setPageName(nameOf(p.handle));
   const since = peerSince(p);
-  draw(nodes.meta, JSON.stringify([p.presence, since && Math.round(since / 60000), p.client, p.machine, p.archived]), () => [
-    STATE_WORD[p.presence] || p.presence, since != null ? [' ', timeEl(since, 'num', true)] : null,
+  draw(nodes.meta, JSON.stringify([p.presence, p.stopped, since && Math.round(since / 60000), p.client, p.machine, p.archived]), () => [
+    stateWord(p), since != null ? [' ', timeEl(since, 'num', true)] : null,
     ' \u00b7 ' + (clientName(p.client) || 'Unknown client') + ' on ' + (p.machine ? machineOf(p.machine) : 'an unknown machine'),
     p.archived ? [' ', h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' })] : null]);
   nodes.old.hidden = !oldBroker();

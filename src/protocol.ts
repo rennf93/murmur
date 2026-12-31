@@ -31,7 +31,9 @@ export type PresenceKind = 'online' | 'busy' | 'idle' | 'offline' | 'presumed-of
 export type ClientKind = 'mcp' | 'cli' | 'hook' | 'adapter';
 export type CliName = 'claude' | 'codex' | 'gemini' | 'zcode' | 'opencode' | 'hummin' | 'other';
 export const CLI_NAMES: readonly CliName[] = ['claude', 'codex', 'gemini', 'zcode', 'opencode', 'hummin', 'other'];
-export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'session-end' | 'ask' | 'answered';
+export type HookEvent = 'session-start' | 'prompt' | 'stop' | 'stop-failure' | 'session-end' | 'ask' | 'answered';
+// How much of the error that stopped a session is kept.
+export const STOPPED_CHARS = 200;
 export type GroupAction = 'create' | 'list' | 'add' | 'remove' | 'delete' | 'rename' | 'conversation' | 'starters' | 'about';
 export type WaitUntil = 'all_replied' | 'any_replied';
 export type MessageKind = 'decision' | 'pivot' | 'action' | 'question' | 'answer' | 'status' | 'blocker' | 'fyi';
@@ -443,6 +445,8 @@ export interface PeerStatus {
   client: CliName | null;
   busySince: number | null;
   idleSince: number | null;
+  // Only for an idle session whose last turn an error ended, for example a usage limit: what its CLI said.
+  stopped?: string;
   lastActivityAgeMs: number | null;
   unread: number;
   // Where the peer's newest live session was started, and on which machine (host label).
@@ -726,6 +730,8 @@ export interface SessionMessage {
   typed?: boolean;
   // The message that started the turn of a prompt no person typed; kept: the same as before.
   start?: number | 'kept';
+  // At stop-failure: what the CLI said of the error that ended the turn, for example a usage limit.
+  stopped?: string;
 }
 
 // An adapter confirms its host session accepted these pushed messages.

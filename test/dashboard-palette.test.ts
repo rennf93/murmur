@@ -47,6 +47,14 @@ describe('dashboard palette', () => {
     vi.resetModules();
   });
 
+  it('says what each session does, and of one that an error stopped that it stopped', async () => {
+    const p = await palette({});
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    Object.assign(state, { peers: [{ handle: 'ann', presence: 'idle' }, { handle: 'bo', presence: 'idle', stopped: 'Limit' }] });
+    p.openPalette();
+    expect(p.pal.items.filter((i) => ['ann', 'bo'].includes(i.title)).map((i) => (i as { right?: string }).right)).toEqual(['idle', 'stopped']);
+  });
+
   it('shows what is loaded at once, then the threads a round does not ask for, keeping the chosen row and the typed text', async () => {
     const p = await palette({ every: 4000, asks: ['status', 'inbox'] });
     p.openPalette();

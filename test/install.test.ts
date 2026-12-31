@@ -84,6 +84,7 @@ const hooksOf = (client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookCfg[] => 
       { event: 'PreToolUse', command: 'murmur hook ask', matcher: 'AskUserQuestion' },
       { event: 'PostToolUse', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
       { event: 'PostToolUseFailure', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
+      { event: 'StopFailure', command: 'murmur hook stop-failure' },
     );
   }
   return hooks;
@@ -147,6 +148,7 @@ describe('claude', () => {
       'murmur hook ask',
       'murmur hook answered',
       'murmur hook answered',
+      'murmur hook stop-failure',
     ]);
     // Nothing existed, so nothing was backed up.
     expect(existsSync(commandPath + '.bak-murmur')).toBe(false);

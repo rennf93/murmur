@@ -85,7 +85,7 @@ function shape(node, p, at, r) {
   if (p.kind === 'group') set(node.face, { x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r });
   else set(node.face, { cx: at.x, cy: at.y, r });
   const peer = p.kind === 'session' ? peerOf(p.id) : null;
-  node.g.setAttribute('data-presence', peer && !peer.isOwner ? (isLive(peer) ? peer.presence : 'offline') : '');
+  node.g.setAttribute('data-presence', peer && !peer.isOwner ? (isLive(peer) ? (peer.stopped ? 'stopped' : peer.presence) : 'offline') : '');
   if (node.ini) {
     const mine = peer?.isOwner && !peer.display ? 'Me' : initials(p.id);
     node.ini.textContent = r >= 9 ? mine : '';

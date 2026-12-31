@@ -13,7 +13,7 @@ import { askOf, HOOK_CLIENTS, runHook, startWork } from '../src/hooks.js';
 import type { HookClient, HookOutcome } from '../src/hooks.js';
 import { currentHost } from '../src/proc.js';
 import type { HostInfo } from '../src/proc.js';
-import { LineReader, MAX_BODY_CHARS, bellText } from '../src/protocol.js';
+import { LineReader, MAX_BODY_CHARS, STOPPED_CHARS, bellText } from '../src/protocol.js';
 import type { ClientMessage, HookEvent, RegisterResult, SendResult } from '../src/protocol.js';
 import { Store } from '../src/store.js';
 import { fromChild } from './fixtures/tools.js';
@@ -764,11 +764,12 @@ describe('the open question', () => {
     } finally {
       await close();
     }
-    if (event === 'ask' || event === 'answered') {
-      expect(seen.map((m) => m.type)).toEqual(['session']);
+    if (event === 'ask' || event === 'answered' || event === 'stop-failure') {
+      expect(seen.map((m) => m.type)).toEqual((payload as { agent_id?: string }).agent_id === undefined ? ['session'] : []);
     }
-    const { ask, typed, start } = seen[0]!;
-    return JSON.parse(JSON.stringify({ ask, typed, start }));
+    if (seen.length === 0) return undefined;
+    const { ask, typed, start, stopped } = seen[0]!;
+    return JSON.parse(JSON.stringify({ ask, typed, start, stopped }));
   }
 
   it.each<[HookEvent, string, unknown, Record<string, unknown>]>([
@@ -801,6 +802,12 @@ describe('the open question', () => {
     ['prompt', 'a side session event', { prompt: '<side-sessions-event>' }, {}],
     ['prompt', 'the end of a usage limit', { prompt: 'Your claude.ai usage limit has reset. Continue the task.' }, {}],
     ['answered', 'the closed window', {}, {}],
+    ['stop-failure', 'the words of the limit, not as a question', { error: 'rate_limit', last_assistant_message: "You've hit your limit.\nBuy more?" }, { stopped: "You've hit your limit. Buy more?" }],
+    ['stop-failure', 'the kind of error when there are no words', { error: 'server_error', last_assistant_message: '' }, { stopped: 'server_error' }],
+    ['stop-failure', 'the kind of error when the words are blank', { error: 'server_error', last_assistant_message: ' \n' }, { stopped: 'server_error' }],
+    ['stop-failure', 'every word of an error that starts with its number', { last_assistant_message: '429. Too many requests' }, { stopped: '429. Too many requests' }],
+    ['stop-failure', 'the start of a long error', { last_assistant_message: 'API Error: ' + 'x'.repeat(500) }, { stopped: 'API Error: ' + 'x'.repeat(STOPPED_CHARS - 11) }],
+    ['stop-failure', 'an error that says nothing', {}, { stopped: 'unknown' }],
     ['ask', 'no questions', {}, {}],
     ['ask', 'unreadable questions', { tool_input: { questions: [null, { question: 3 }] } }, {}],
     ['ask', 'two questions', {
@@ -808,6 +815,10 @@ describe('the open question', () => {
     }, { ask: 'Which colour?\n\nWhich colour?\n- Red: warm\n- Blue\n\nNow?\n\n' + window }],
   ])('%s reports %s', async (event, _name, payload, fields) => {
     expect(await sent(event, payload)).toEqual(fields);
+  });
+
+  it('says nothing when the error stopped only a helper of the session', async () => {
+    expect(await sent('stop-failure', { agent_id: 'a4e5', error: 'rate_limit', last_assistant_message: 'Limit' })).toBeUndefined();
   });
 
   it.each<[string, Record<string, unknown>, Record<string, unknown>, HookClient?]>([

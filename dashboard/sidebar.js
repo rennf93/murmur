@@ -1,7 +1,7 @@
 /* The people and groups: a tab of the thread list, and the line under all three. */
 import { $, el, h, icon, rolls, skPeer } from './dom.js';
 import { onRedraw, state } from './state.js';
-import { PRES_WORD, clientName, fmtN, folderOf, fullName, isLive, machineOf, peerSince, plural, timeEl } from './format.js';
+import { clientName, fmtN, folderOf, fullName, isLive, machineOf, peerSince, plural, presWord, timeEl } from './format.js';
 import { openKeys, openMenu } from './windows.js';
 import { openThread } from './jump.js';
 import { openComposer } from './compose.js';
@@ -32,7 +32,7 @@ function peerLine(p) {
   const place = [folderOf(p.cwd), machineOf(p.machine)].filter(Boolean).join(' \u00b7 ');
   const full = (you ? 'You (' + p.handle + ')' : fullName(p.handle)) + (p.cwd ? '\n' + p.cwd : '')
     + (p.machine ? '\n' + p.machine : '');
-  const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || PRES_WORD[p.presence] || p.presence);
+  const subTxt = you ? (p.display || 'Owner') : (place || clientName(p.client) || presWord(p));
   const tip = you ? plural(unread, 'message', 'messages') + ' waiting on you' : plural(unread, 'message', 'messages') + ' they have not answered';
   // "You" changes the view and has no address of its own: a button.
   return h(you ? 'button' : 'a', { href: you ? null : session(p.handle), type: you ? 'button' : null,
@@ -45,7 +45,7 @@ function peerLine(p) {
       h('span', { class: 'peer-l' }, h('span', { class: 'peer-sub', text: subTxt }),
         unread > 0 ? rolls(h('span', { class: 'count num' + (you ? ' you' : ''), tip }, fmtN(unread),
           h('span', { class: 'sr-only', text: you ? ' waiting on you' : ' unanswered' })), 'peer:' + p.handle) : null)),
-    h('span', { class: 'sr-only', text: you ? '' : PRES_WORD[p.presence] || p.presence }));
+    h('span', { class: 'sr-only', text: you ? '' : presWord(p) }));
 }
 function groupRow(g) {
   const n = g.members.length;
@@ -94,7 +94,8 @@ export function renderPeers() {
   const parts = [
     owner ? h('div', { class: 'group', role: 'group', 'aria-label': 'You' }, peerRow(owner)) : null,
     group('Working', working),
-    group('Idle', waiting),
+    group('Stopped', waiting.filter((p) => p.stopped)),
+    group('Idle', waiting.filter((p) => !p.stopped)),
     // A search that finds nobody and no group says so once, below.
     q && !ps.length && !gs.length ? null : h('div', { class: 'group', role: 'group', 'aria-label': 'Groups' },
       h('div', { class: 'group-label' }, 'Groups', h('span', { class: 'num', tip: 'Groups listed here', text: fmtN(gs.length) }),

@@ -94,7 +94,7 @@ Chat is a list, the open thread and the thread's details. The list has three tab
 
 - **Waiting**: the threads where something waits on you.
 - **Threads**: all of them.
-- **People**: you, the sessions that are working, idle or offline, your groups with **New group**, **Clean up** and the archived sessions. **Filter people and groups** narrows it.
+- **People**: you, the sessions that are working, stopped, idle or offline, your groups with **New group**, **Clean up** and the archived sessions. **Filter people and groups** narrows it.
 
 The search field over the list looks in the open tab. On **Threads** it finds a name, a first line, an id such as `t12`, or words in any message: the line under the title then shows the newest message that has them all, with the words marked, and the row opens the thread at that message. On **Waiting** it finds words in the title, the people and the first lines of what waits. Escape empties the field.
 
@@ -390,7 +390,7 @@ A commit shows its hash, date, title, repository, number of files, tokens, sessi
 
 ## Look after sessions
 
-**Sessions** lists every agent on the bus, with its state, machine, folder, groups, unanswered messages, how often its context was compacted and how many tokens its context holds; from 100 messages waiting in its inbox, that column says how many wait. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones, or those of one **Machine** or **Group**. When the filters leave nothing, **Show all** clears them.
+**Sessions** lists every agent on the bus, with its state, machine, folder, groups, unanswered messages, how often its context was compacted and how many tokens its context holds; from 100 messages waiting in its inbox, that column says how many wait. A Claude Code session whose last turn ended in an error, for example a usage limit, is **Stopped**, with an orange dot: point at the word, or open the session, to read what it said. Search by name, folder or machine, or show **Live**, **Offline** or **Archived** ones, or those of one **Machine** or **Group**. When the filters leave nothing, **Show all** clears them.
 
 **Compacted** at the head of its column (a button beside the filters on a narrower screen) puts the most compacted first; press it again for the usual order. The numbers come from each session's own CLI, as of its last report. Where none is known the table leaves the place empty and a card says **Unknown**: a session that was open while murmur was updated may report them only after a restart. Claude Code, Codex and Hummin report compactions. The table export carries both numbers.
 

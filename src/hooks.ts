@@ -9,7 +9,7 @@ import { readUptime, thisMachineRef } from './machine.js';
 import type { MachineRef } from './machine.js';
 import { currentHost } from './proc.js';
 import type { HostInfo } from './proc.js';
-import { BELL, CARDS_PER_PULL, MAX_BODY_CHARS } from './protocol.js';
+import { BELL, CARDS_PER_PULL, MAX_BODY_CHARS, STOPPED_CHARS } from './protocol.js';
 import type { FetchPushMessage, FetchPushResult, HookEvent, SessionMessage, SessionResult, WorkAsk } from './protocol.js';
 import { ZCODE_DB } from './usage.js';
 
@@ -74,6 +74,10 @@ export async function runHook(
       return { exitCode: 0, stdout: '' };
     }
     const input = parseInput(stdinText);
+    // It also runs for a helper that failed: the session itself goes on.
+    if (event === 'stop-failure' && input.payload.agent_id !== undefined) {
+      return { exitCode: 0, stdout: '' };
+    }
     const home = env.MURMUR_HOME;
     const paths = typeof home === 'string' ? getPaths(home) : getPaths();
     if (event === 'session-start') sweepFetched(paths.home);
@@ -84,8 +88,8 @@ export async function runHook(
     }, opts?.deadlineMs ?? HOOK_DEADLINE_MS);
     try {
       const { handle, intro, work } = await conn.request<SessionResult>(sessionMessage(event, client, input, host, env, opts?.machine ?? thisMachineRef(), opts?.uptime ?? readUptime()));
-      // The question window events sit around a tool call: they print nothing and pull nothing.
-      if (event === 'session-end' || event === 'ask' || event === 'answered') {
+      // The question window events sit around a tool call, and after a failed turn nothing printed reaches the model: they pull nothing.
+      if (event === 'session-end' || event === 'stop-failure' || event === 'ask' || event === 'answered') {
         return { exitCode: 0, stdout: '' };
       }
       const msg: Omit<FetchPushMessage, 'v' | 'id'> = { type: 'fetch-push', handle, limit: FETCH_PUSH_LIMIT };
@@ -311,6 +315,9 @@ function askFields(msg: Omit<SessionMessage, 'v' | 'id'>, event: HookEvent, payl
     if (typeof reply === 'string') {
       msg.ask = askOf(reply);
     }
+  } else if (event === 'stop-failure') {
+    const said = [reply, payload.error].map((text) => (typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '')).find((text) => text !== '');
+    msg.stopped = (said ?? 'unknown').slice(0, STOPPED_CHARS);
   } else if (event === 'prompt' && typeof prompt === 'string') {
     if (typedByPerson(prompt, source) && !(msg.client === 'claude' && typeof transcript === 'string' && fromTimer(prompt, transcript))) {
       msg.typed = true;

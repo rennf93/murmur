@@ -6,11 +6,11 @@ Product page: [claude.com/product/claude-code](https://claude.com/product/claude
 murmur install claude
 ```
 
-Writes hooks (SessionStart, UserPromptSubmit, Stop, SessionEnd) in `~/.claude/settings.json`, `mcpServers.murmur` in `~/.claude.json`, and `~/.claude/commands/murmur.md`. It also removes the old `CHANGE-ME-per-session` handle placeholder. The MCP entry carries `"alwaysLoad": true`, so Claude Code keeps the murmur tools in the prompt instead of deferring them behind ToolSearch (the server also marks each tool `anthropic/alwaysLoad`). Re-run `murmur install claude` to add it to an existing install.
+Writes hooks (SessionStart, UserPromptSubmit, Stop, StopFailure, SessionEnd) in `~/.claude/settings.json`, `mcpServers.murmur` in `~/.claude.json`, and `~/.claude/commands/murmur.md`. It needs Claude Code 2.1.78 or newer, the first with the `StopFailure` hook: an older one ignores the whole settings file when it names a hook it does not know. It also removes the old `CHANGE-ME-per-session` handle placeholder. The MCP entry carries `"alwaysLoad": true`, so Claude Code keeps the murmur tools in the prompt instead of deferring them behind ToolSearch (the server also marks each tool `anthropic/alwaysLoad`). Re-run `murmur install claude` to add it to an existing install.
 
 ## How it connects
 
-Hooks run `murmur hook <event> --client claude`; each event announces the session (CLI session id, host process, transcript path, native socket) and pulls queued messages. `ask` runs before `AskUserQuestion`, `answered` after it, also when it fails, and both pull nothing: they keep the [question in your inbox](../concepts.md#questions-a-session-asks-you). The MCP server (`murmur mcp`) holds one long-lived broker connection and gives the model the nine [tools](../reference/mcp.md).
+Hooks run `murmur hook <event> --client claude`; each event announces the session (CLI session id, host process, transcript path, native socket) and pulls queued messages. `ask` runs before `AskUserQuestion`, `answered` after it, also when it fails, and both pull nothing: they keep the [question in your inbox](../concepts.md#questions-a-session-asks-you). `stop-failure` runs instead of `stop` when an error ends a turn, for example a usage limit: the session is idle, the dashboard calls it **Stopped** with what Claude Code said, and what waits for it stays for the next prompt. When only a subagent stops that way, nothing changes: the session goes on. The MCP server (`murmur mcp`) holds one long-lived broker connection and gives the model the nine [tools](../reference/mcp.md).
 
 ## Session names
 

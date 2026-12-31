@@ -125,7 +125,7 @@ function paintNear(a) {
   const { near } = parts.panels;
   const list = a.near.sessions;
   near.count.textContent = fmtN(list.length);
-  draw(near.body, JSON.stringify(list.map((s) => [s, s.handle === state.owner, peerOf(s.handle)?.presence])),
+  draw(near.body, JSON.stringify(list.map((s) => [s, s.handle === state.owner, peerOf(s.handle)?.presence, peerOf(s.handle)?.stopped])),
     () => (list.length ? [...list.map(nearRow), h('p', { class: 'lead muted', text: 'At the limit, new messages to a session are refused. '
       + 'It goes down as the session takes them in, or when you clear them on its page.' })] : [none('Nothing is close to a limit.')]));
 }
@@ -160,7 +160,7 @@ function paintQueued(a) {
   const { list, sessions: total, messages } = a.undelivered;
   undelivered.count.textContent = fmtN(messages);
   const more = list ? total - list.length : 0;
-  draw(undelivered.body, JSON.stringify([list, total, parts.open.has('undelivered'), state.peers.map((p) => [p.handle, p.presence])]), () => {
+  draw(undelivered.body, JSON.stringify([list, total, parts.open.has('undelivered'), state.peers.map((p) => [p.handle, p.presence, p.stopped])]), () => {
     // An older broker counts them and does not list them.
     if (!list) return [none(OLD)];
     if (!list.length) return [none('Nothing is waiting to be delivered.')];

@@ -11,7 +11,7 @@ import { handed } from '../handover.js';
 import { prefs } from '../prefs.js';
 import { avatar, groupTip } from '../people.js';
 import { openComposer } from '../compose.js';
-import { OLD, STATE_WORD, cut, draw, failure, layoutSwitch, load, loaded, meter, muted, none, rowLink } from '../rows.js';
+import { OLD, cut, draw, failure, layoutSwitch, load, loaded, meter, muted, none, rowLink, stateWord } from '../rows.js';
 import { addToGroup, archive, clearWaiting, groupsOf, landOn, link, live, oldBroker, sessions, setRepaint } from '../session-actions.js';
 import { start } from '../frame.js';
 
@@ -54,7 +54,7 @@ function shown() {
 const SHOW_SAYS = { all: 'Every session', live: 'Sessions running now', offline: 'Sessions that are away', archived: 'Hidden sessions' };
 const stateCell = (p) => {
   const since = peerSince(p);
-  return h('span', { class: 'pres' }, h('i', { class: 'dotp ' + p.presence }), STATE_WORD[p.presence] || p.presence,
+  return h('span', { class: 'pres', tip: p.stopped }, h('i', { class: 'dotp ' + p.presence + (p.stopped ? ' stopped' : '') }), stateWord(p),
     since != null ? timeEl(since, 'muted num', true) : null,
     p.archived ? h('span', { class: 'badge', tip: STATE_SAYS.archived, text: 'Archived' }) : null);
 };
@@ -251,8 +251,8 @@ function paintTable(error) {
   table.old.hidden = !oldBroker();
   table.save.hidden = oldBroker();
   const sig = JSON.stringify([prefs.layout.sessions, view.sort, view.show, view.q, view.machine, view.group, all.length, list.map((p) => [p.handle, p.display,
-    p.presence, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, p.compactions, p.context, view.picked.has(p.handle),
-    groupsOf(p.handle).map((g) => g.name)])]);
+    p.presence, p.stopped, p.client, p.machine, p.cwd, p.unanswered ?? p.unread, p.unread, p.backlog, p.archived, p.compactions, p.context,
+    view.picked.has(p.handle), groupsOf(p.handle).map((g) => g.name)])]);
   draw(table.body, sig, () => (!list.length ? nobody(all) : prefs.layout.sessions === 'cards' ? asCards(list) : asTable(list)));
   bulkBar(list);
 }

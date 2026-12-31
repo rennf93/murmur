@@ -112,6 +112,7 @@ export interface SessionEventArg {
   handle?: string;
   native?: { socketPath: string; token: string };
   compacted?: boolean;
+  stopped?: string;
 }
 
 export { HANDLE_RE };
@@ -2267,6 +2268,7 @@ export class MurmurCore {
         client: (sessions[0]?.client as CliName | undefined) ?? null,
         busySince,
         idleSince,
+        ...(session?.stopped ? { stopped: session.stopped } : {}),
         lastActivityAgeMs: lastActivity === null ? null : ts - lastActivity,
         unread: this.store.deliveryStatesForRecipient(peer.handle, UNREAD_STATES),
         ...(detail
@@ -2841,7 +2843,7 @@ export class MurmurCore {
     // A question window opens and closes inside a turn, and a CLI compacts inside one too.
     if (arg.event !== 'ask' && arg.event !== 'answered' && !(arg.compacted && row.state !== 'ended')) {
       const state = arg.event === 'prompt' ? 'busy' : arg.event === 'session-end' ? 'ended' : 'idle';
-      this.store.updateSession(row.id, { state, stateAt: ts });
+      this.store.updateSession(row.id, { state, stateAt: ts, stopped: arg.stopped ?? null });
     }
     // A goodbye is not a return.
     if (arg.event !== 'session-end') {
