@@ -17,6 +17,7 @@ function sheet(ctx, title, rows, columns, note) {
   };
 }
 const yes = (v) => (v ? 'yes' : 'no');
+const stateOf = (p) => (p?.stopped ? 'stopped' : p?.presence);
 const replacedBy = (m) => (m.supersededBy === undefined ? '' : 'm' + String(m.supersededBy));
 
 /** at: the status and groups answers; its now is the broker's clock, which the ages in peers are counted back from. */
@@ -25,7 +26,7 @@ export function sessionSheet(ctx, at, title, peers) {
   const runs = title === 'Details' ? [['Runs', 'number', (p) => p.runs]] : [];
   return sheet(ctx, title, peers, [
     ['Handle', 'text', (p) => p.handle], ['Name', 'text', (p) => p.display], ['Role', 'text', (p) => p.role], ['Client', 'text', (p) => p.client],
-    ['State', 'text', (p) => p.presence], ['Waiting messages', 'number', (p) => p.unread],
+    ['State', 'text', stateOf], ['Waiting messages', 'number', (p) => p.unread],
     ['Last active', 'time', (p) => (p.lastActivityAgeMs === null ? null : at.now - p.lastActivityAgeMs)],
     ['First seen', 'time', (p) => p.createdAt], ['Compacted', 'number', (p) => p.compactions || null], ['Context tokens', 'number', (p) => p.context || null],
     ['Archived', 'text', (p) => yes(p.archived)],
@@ -52,7 +53,7 @@ export function memberSheet(ctx, at, groups) {
   const rows = groups.flatMap((g) => g.members.map((handle) => ({ group: g.name, handle, peer: peers.get(handle) })));
   return sheet(ctx, 'Members', rows, [
     ['Group', 'text', (r) => r.group], ['Handle', 'text', (r) => r.handle], ['Name', 'text', (r) => r.peer?.display],
-    ['State', 'text', (r) => r.peer?.presence], ['Archived', 'text', (r) => yes(r.peer?.archived)],
+    ['State', 'text', (r) => stateOf(r.peer)], ['Archived', 'text', (r) => yes(r.peer?.archived)],
   ]);
 }
 
@@ -135,7 +136,7 @@ export function sinceSheet(ctx, hits) {
 export function rightNowSheet(ctx, at, pairs, peers) {
   const of = (p) => pairs.filter((x) => x.a === p.handle || x.b === p.handle);
   return sheet(ctx, 'Right now', peers, [
-    ['Session', 'text', (p) => p.handle], ['State', 'text', (p) => (p.isOwner ? null : p.presence)], ['Folder', 'text', (p) => p.cwd, 'place'],
+    ['Session', 'text', (p) => p.handle], ['State', 'text', (p) => (p.isOwner ? null : stateOf(p))], ['Folder', 'text', (p) => p.cwd, 'place'],
     ['Talks with', 'text', (p) => of(p).map((x) => (x.a === p.handle ? x.b : x.a)).join(', ')],
     ['Messages', 'number', (p) => of(p).reduce((n, x) => n + x.count, 0)],
   ]);

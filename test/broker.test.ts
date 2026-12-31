@@ -22,6 +22,7 @@ import {
   MAX_BODY_CHARS,
   NOTIFY_BATCH_MS,
   PROTOCOL_VERSION,
+  STOPPED_CHARS,
   THREAD_CAP,
   UNREAD_CAP,
   bellText,
@@ -2961,13 +2962,14 @@ describe('session handler', () => {
     const ok = { type: 'session', event: 'prompt', client: 'claude', cliSessionId: 's', host };
     const bad = (extra: Record<string, unknown>, message: string): Promise<void> =>
       expect(req(conn.client, { ...ok, ...extra })).rejects.toMatchObject({ code: 'bad_request', message });
-    await bad({ event: 'nap' }, 'event must be one of: session-start, prompt, stop, session-end, ask, answered');
+    await bad({ event: 'nap' }, 'event must be one of: session-start, prompt, stop, session-end, stop-failure, ask, answered');
     await bad({ client: 'nope' }, 'client must be one of: claude, codex, gemini, zcode, opencode, hummin, other');
     await bad({ cliSessionId: 4 }, 'cliSessionId must be a string');
     await bad({ cliSessionId: undefined }, 'cliSessionId must be a string');
     await bad({ host: 'h' }, 'host must be an object');
     await bad({ transcriptPath: 4 }, 'transcriptPath must be a string');
     await bad({ cwd: 4 }, 'cwd must be a string');
+    await bad({ stopped: 4 }, 'stopped must be a string');
     await bad({ handle: 4 }, 'handle must be a string');
     await bad({ listen: 'yes' }, 'listen must be a boolean');
     await bad({ native: 'x' }, 'native must be an object');
@@ -5525,6 +5527,27 @@ describe('the open question of a session', () => {
     expect(inbox()).toEqual(['x'.repeat(MAX_BODY_CHARS)]);
     await hook(event, extra);
     expect(inbox()).toHaveLength(left);
+  });
+
+  it('shows a session that an error stopped as idle, with the reason, until its next event, and keeps its question', async () => {
+    const { client, hook, inbox } = await asking();
+    const shown = async (): Promise<unknown> => {
+      const { presence, stopped } = (await req<StatusResult>(client, { type: 'status' })).peers.find((p) => p.handle === 'asker')!;
+      return [presence, stopped];
+    };
+    await hook('stop', { ask: 'Go?' });
+    for (const [event, extra, said] of [
+      ['prompt', {}, ['busy', undefined]],
+      ['stop-failure', { stopped: 'x'.repeat(STOPPED_CHARS + 1) }, ['idle', 'x'.repeat(STOPPED_CHARS)]],
+      ['ask', {}, ['idle', 'x'.repeat(STOPPED_CHARS)]],
+      ['prompt', {}, ['busy', undefined]],
+      ['stop-failure', { stopped: 'limit' }, ['idle', 'limit']],
+      ['stop', {}, ['idle', undefined]],
+    ] as const) {
+      await hook(event, extra);
+      expect(await shown()).toEqual(said);
+    }
+    expect(inbox()).toEqual(['Go?']);
   });
 
   it.each(['ask', 'answered'])('leaves the session busy or idle on %s', async (event) => {

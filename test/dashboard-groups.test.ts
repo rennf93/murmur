@@ -32,6 +32,7 @@ async function browser(groups: Group[]): Promise<Browser> {
   Object.assign(state, { groups, owner: 'you' });
   return { body, posts, state, answer, toasts: () => el.toasts!.textContent };
 }
+const peer = (handle: string, more: object = {}): object => ({ handle, presence: 'idle', client: 'claude', machine: 'studio.lan', unanswered: 3, archived: false, ...more });
 const radios = (host: Fake): Fake[] => host.querySelectorAll('button').filter((b) => b.attrs.role === 'radio');
 const checked = (host: Fake): string[] => radios(host).filter((b) => b.attrs['aria-checked'] === 'true').map((b) => b.textContent);
 const press = (host: Fake, name: string): void => radios(host).find((b) => b.textContent === name)!.click();
@@ -315,8 +316,6 @@ describe('the Groups page', () => {
 });
 
 describe('the Members tab of a group', () => {
-  const peer = (handle: string, more: object = {}): object => ({ handle, presence: 'idle', client: 'claude', machine: 'studio.lan', unanswered: 3, archived: false, ...more });
-
   it.each([['table', 'tr'], ['cards', 'article']])('says the same of each member as %s, and takes one out', async (layout, tag) => {
     const b = await browser([group({ members: ['alpha', 'gone'] })]);
     Object.assign(b.state, { peers: [peer('alpha')], peerMap: new Map([['alpha', peer('alpha')], ['gone', peer('gone', { archived: true })]]) });
@@ -333,6 +332,26 @@ describe('the Members tab of a group', () => {
     rows[0]!.querySelectorAll('button').find((x) => x.textContent === 'Remove')!.click();
     await settle();
     expect(b.posts).toEqual([{ action: 'remove', name: 'news', members: ['alpha'] }]);
+    const limited = peer('alpha', { stopped: 'Limit until 11pm' });
+    Object.assign(b.state, { peers: [limited], peerMap: new Map([['alpha', limited]]) });
+    tab.refresh();
+    const now = tab.el.querySelectorAll(tag).find((r) => r.dataset.go === '/session/alpha')!.querySelector('.pres')!;
+    expect([now.textContent, now.dataset.tip]).toEqual(['Stopped', 'Limit until 11pm']);
+  });
+});
+
+describe('a session that an error stopped', () => {
+  const limited = peer('beta', { stopped: 'Limit until 11pm' });
+
+  it('has its own place in the list of people', async () => {
+    const b = await browser([]);
+    const { el } = await load<{ el: Record<string, Fake> }>('dom.js');
+    Object.assign(el, { people: document.createElement('div'), sideFoot: document.createElement('div') });
+    const { renderPeers } = await load<{ renderPeers: () => void }>('sidebar.js');
+    Object.assign(b.state, { peers: [peer('alpha'), limited], loading: {}, peerQ: '' });
+    renderPeers();
+    const heads = el.people!.querySelectorAll('.group').map((g) => [g.attrs['aria-label'], g.querySelectorAll('.peer').map((p) => p.dataset.handle)]);
+    expect(heads.filter(([, who]) => who!.length > 0)).toEqual([['Stopped', ['beta']], ['Idle', ['alpha']]]);
   });
 });
 

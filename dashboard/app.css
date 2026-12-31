@@ -1797,6 +1797,7 @@ button.sr-old { cursor: pointer; }
 .mp-session.you .mp-face { fill: var(--primary); }
 .mp-session[data-presence="busy"] .mp-face { stroke: var(--accent); stroke-width: 3; }
 .mp-session:is([data-presence="idle"], [data-presence="online"]) .mp-face { stroke: var(--success); }
+.mp-session[data-presence="stopped"] .mp-face { stroke: var(--warning); }
 .mp-session[data-presence="offline"] .mp-face { stroke: var(--fg-3); stroke-dasharray: 3 3; }
 .mp-group .mp-face { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
 .mp-thread .mp-face { fill: var(--fg-3); stroke: none; }
@@ -2015,6 +2016,8 @@ button.sr-old { cursor: pointer; }
 .en-dot { flex: none; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--fg-3); }
 .en-dot.busy { background: var(--accent); }
 .en-dot:is(.idle, .online) { background: var(--success); }
+/* An error ended its last turn. After the colors of the states: it wins over idle. */
+:is(.pd, .dotp, .en-dot).stopped { background: var(--warning); }
 /* A phone: what waits for the owner has a line of its own, so the title keeps its width. */
 @container (max-width: 32rem) {
   .en-top .en-main { grid-column: 1 / -1; }

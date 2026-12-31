@@ -1,7 +1,7 @@
 /* Beside the picture: the same things as a list, for reading, the keyboard and a screen reader. */
 import { h } from './dom.js';
 import { state } from './state.js';
-import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, folderOf, machineOf, nameOf, peerOf, plural, rel, subjectParts } from './format.js';
+import { GROUP_SAYS, SESSION_SAYS, folderOf, machineOf, nameOf, peerOf, plural, presWord, rel, subjectParts } from './format.js';
 import { chat, group, session, thread, withAsked } from './links.js';
 import { avatar, groupAv } from './people.js';
 import { openComposer } from './compose.js';
@@ -66,7 +66,7 @@ function sessionPanels({ data, focus, chosen, on }) {
   }
   const groups = state.groups.filter((g) => g.members.includes(chosen.id));
   const where = [folderOf(p?.cwd), machineOf(p?.machine)].filter(Boolean).join(' on ');
-  const about = [p && !p.isOwner ? PRES_WORD[p.presence] : '', where].filter(Boolean).join(', ');
+  const about = [p && !p.isOwner ? presWord(p) : '', where].filter(Boolean).join(', ');
   const message = h('button', { type: 'button', class: 'btn btn-outline btn-s', 'data-k': 'message',
     tip: 'Write to it', text: 'Message', onclick: () => openComposer({ to: [chosen.id] }) });
   const talks = talksWith(data, chosen.id).map((t) => pick(on, t.handle, face(t.handle), nameOf(t.handle),

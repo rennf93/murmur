@@ -5,7 +5,7 @@ import { state } from './state.js';
 import { ago, folderOf, isLive, machineOf, nameOf, now, peerSince, plural, rel, timeEl } from './format.js';
 import { map, session, thread, withAsked } from './links.js';
 import { avatar, nameLink, showList } from './people.js';
-import { STATE_WORD, draw, none } from './rows.js';
+import { draw, none, stateWord } from './rows.js';
 
 const SHOWN = 14;
 const ARCS = 12;
@@ -21,7 +21,7 @@ let drawnIn = false;
 const keyOf = (a, b) => [a, b].sort().join('\n');
 const width = (count) => (count >= 20 ? 3.5 : count >= 8 ? 2.5 : 1.5);
 const fresh = (pair) => pair.at !== undefined && now() - pair.at <= JUST;
-const word = (p) => (STATE_WORD[p.presence] || p.presence).toLowerCase();
+const word = (p) => stateWord(p).toLowerCase();
 /** Since when it works or waits, from a minute on: under that the time would read "now", which after the word says nothing. */
 function timed(p) {
   const since = p.presence === 'busy' || p.presence === 'idle' ? peerSince(p) : null;
@@ -202,7 +202,7 @@ function fill() {
     if (!p.isOwner) {
       const since = timed(p);
       r.node.dataset.presence = p.presence;
-      r.av.lastChild.className = 'pd ' + p.presence;
+      r.av.lastChild.className = 'pd ' + p.presence + (p.stopped ? ' stopped' : '');
       r.st.replaceChildren(word(p), ...(since === null ? [] : [' ', timeEl(since)]));
       said = word(p) + ', ' + said;
     }

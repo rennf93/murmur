@@ -1,7 +1,7 @@
 /* Avatars, stacks of them and the list behind a "+N". */
 import { h, icon } from './dom.js';
 import { state } from './state.js';
-import { GROUP_SAYS, PRES_WORD, SESSION_SAYS, initials, nameOf, nameTip, peerOf } from './format.js';
+import { GROUP_SAYS, SESSION_SAYS, initials, nameOf, nameTip, peerOf, presWord } from './format.js';
 import { closePop, openPopover } from './windows.js';
 import { group, session } from './links.js';
 
@@ -34,7 +34,7 @@ export function avatar(handle, size, presence) {
   // Small avatars hide the second letter in CSS (.a2) so the initial stays at 11px or more.
   return h('span', { class: 'av' + (size ? ' ' + size : '') + (you ? ' you' : ''), 'aria-hidden': 'true', tip: nameOf(handle) },
     h('span', { class: 'ini' }, ini[0], ini.length > 1 ? h('span', { class: 'a2', text: ini.slice(1) }) : null),
-    presence ? h('i', { class: 'pd ' + presence }) : null);
+    presence ? h('i', { class: 'pd ' + presence + (p?.stopped ? ' stopped' : '') }) : null);
 }
 /** The whole list behind a "+N". An item: { label, sub, av, dot, mono, href or run }. */
 export function showList(anchor, title, items) {
@@ -57,7 +57,7 @@ export function plusBtn(n, title, items, cls, inRow) {
 export const plusId = (node, id) => { const b = node.querySelector('.plus'); if (b) b.id = id; return node; };
 export const personItem = (hd) => {
   const p = peerOf(hd);
-  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? PRES_WORD[p.presence] : '',
+  return { av: avatar(hd, 's'), label: nameOf(hd), sub: p && !p.isOwner ? presWord(p) : '',
     href: p && !p.isOwner ? session(hd) : null, tip: p && !p.isOwner ? SESSION_SAYS : null };
 };
 export const groupItem = (g) => ({ av: groupAv('s'), label: '@' + g, href: group(g), tip: groupTip(g) });

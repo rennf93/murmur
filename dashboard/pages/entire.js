@@ -5,7 +5,7 @@ import { onRedraw, state } from '../state.js';
 import { ago, nameOf, peerOf, plural, rel, timeEl } from '../format.js';
 import { api } from '../api.js';
 import { entire, review as reviewAt, session, thread, where } from '../links.js';
-import { STATE_WORD, draw, failure } from '../rows.js';
+import { draw, failure, stateWord } from '../rows.js';
 import { owed } from '../store.js';
 import { decideSig, decisions, findingActs, leave, wire } from '../entire-decide.js';
 import { closeLayer } from '../windows.js';
@@ -92,9 +92,9 @@ const quiet = (text) => h('p', { class: 'muted', text });
 function who(handle, key) {
   const p = peerOf(handle);
   return h('a', { class: 'en-who', href: session(handle), 'data-k': key + handle, tip: 'Open the session' },
-    h('i', { class: 'en-dot ' + (p?.presence || ''), 'aria-hidden': 'true' }),
+    h('i', { class: 'en-dot ' + (p?.presence || '') + (p?.stopped ? ' stopped' : ''), 'aria-hidden': 'true' }),
     h('span', { class: 'clip', text: nameOf(handle) }),
-    h('span', { class: 'muted', text: p ? STATE_WORD[p.presence] || p.presence : 'Not on the bus' }));
+    h('span', { class: 'muted', tip: p?.stopped, text: p ? stateWord(p) : 'Not on the bus' }));
 }
 
 const badge = (cls, text, tip) => h('span', { class: 'badge ' + cls, tip, text });
@@ -271,7 +271,7 @@ function paint() {
   parts.asked.textContent = askedSays(current ? reviews.get(keyOf(current)) : list, failed.has(current ? keyOf(current) : ''));
   parts.host.classList.toggle('en-open', !!current);
   parts.bar.hidden = !!list?.trouble && !list.value;
-  const peers = state.peers.map((p) => [p.handle, p.presence]);
+  const peers = state.peers.map((p) => [p.handle, p.presence, p.stopped]);
   const asks = owed().map((m) => [m.id, m.sender]);
   const key = current && keyOf(current);
   if (failed.has('') && !list) {

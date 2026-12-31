@@ -31,6 +31,7 @@ import {
   USAGE_PERIODS,
   REFUSALS_KEPT,
   REFUSAL_CODES,
+  STOPPED_CHARS,
   THREADS_DEFAULT,
   THREAD_FILTERS,
   THREADS_MAX,
@@ -196,8 +197,8 @@ interface NotifyEntry {
 
 const CLIENT_KINDS: readonly ClientKind[] = ['mcp', 'cli', 'hook', 'adapter'];
 const HOOK_EVENTS: readonly HookEvent[] = ['session-start', 'prompt', 'stop', 'session-end'];
-// A session message also reports the question window.
-const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'ask', 'answered'];
+// A session message also reports a failed turn and the question window.
+const SESSION_EVENTS: readonly HookEvent[] = [...HOOK_EVENTS, 'stop-failure', 'ask', 'answered'];
 const DELIVERY_MODES: readonly DeliveryMode[] = ['push', 'notify', 'silent'];
 const THREAD_STATES: readonly ThreadState[] = ['open', 'resolved'];
 const VERDICTS: readonly Verdict[] = ['agree', 'disagree', 'info', 'choice'];
@@ -984,6 +985,7 @@ export class Broker {
     const ask = rec.ask === null ? null : optString(rec, 'ask')?.slice(0, MAX_BODY_CHARS);
     const typed = optBool(rec, 'typed') === true;
     const compacted = optBool(rec, 'compacted') === true;
+    const stopped = optString(rec, 'stopped')?.slice(0, STOPPED_CHARS);
     const { start } = rec;
     if (start !== undefined && start !== 'kept' && !Number.isInteger(start)) {
       throw badRequest('start must be a message id or kept');
@@ -1008,6 +1010,7 @@ export class Broker {
       ...(title !== undefined ? { title } : {}),
       ...(handle !== undefined ? { handle } : {}),
       ...(native !== undefined ? { native } : {}),
+      ...(stopped !== undefined ? { stopped } : {}),
       compacted,
     });
     // A goodbye that changed nothing: the session runs on in another process, and nobody is told it left.

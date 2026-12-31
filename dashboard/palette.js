@@ -2,7 +2,7 @@
 import { GO, KEY } from './keymap.js';
 import { $, debounce, el, elsewhere, empty, h, icon } from './dom.js';
 import { state } from './state.js';
-import { KINDS, PRES_ORDER, PRES_WORD, handleApart, nameOf, plural, rel } from './format.js';
+import { KINDS, PRES_ORDER, handleApart, nameOf, plural, presWord, rel } from './format.js';
 import { api } from './api.js';
 import { closeLayer, openKeys, openLayer, toast } from './windows.js';
 import { toggleTheme } from './looks.js';
@@ -86,7 +86,7 @@ function paletteItems(v) {
   const ppl = state.peers.filter((p) => !p.isOwner && (!ql || (p.handle + ' ' + (p.display || '')).toLowerCase().includes(ql)))
     .sort((a, b) => PRES_ORDER[a.presence] - PRES_ORDER[b.presence]).slice(0, ql ? 6 : 4);
   if (ppl.length) groups.push({ label: 'People', items: ppl.map((p) => ({ icon: 'users', title: p.display || p.handle, sub: handleApart(p),
-    right: PRES_WORD[p.presence], href: session(p.handle) })) });
+    right: presWord(p), href: session(p.handle) })) });
   const acts = [
     { icon: 'plus', title: 'New message', right: KEY.compose, run: () => openComposer() },
     { icon: 'inbox', title: 'Waiting on you', right: KEY.go + ' ' + GO.waiting, run: () => goView('waiting') },

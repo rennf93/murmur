@@ -55,6 +55,8 @@ export interface SessionRow {
   start: number | null;
   // The newest message when the turn that runs began; null: none began since this is kept.
   turnFrom: number | null;
+  // What the CLI said of the error that ended its last turn, or null.
+  stopped: string | null;
   startedAt: number;
   updatedAt: number;
 }
@@ -217,6 +219,7 @@ interface SessionRecord {
   renamed_from: string | null;
   start: number | null;
   turn_from: number | null;
+  stopped: string | null;
   started_at: number;
   updated_at: number;
 }
@@ -585,6 +588,8 @@ const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
   ['group_seen', 'note', 'INTEGER NOT NULL DEFAULT 0'],
   // The newest message when the turn began.
   ['sessions', 'turn_from', 'INTEGER'],
+  // The error that ended its last turn.
+  ['sessions', 'stopped', 'TEXT'],
   // The message a question to the owner took in.
   ['messages', 'joins', 'INTEGER'],
   // 1: the question was asked under no message, which its parent no longer tells once it took one in.
@@ -853,6 +858,7 @@ function toSessionRow(r: SessionRecord): SessionRow {
     renamedFrom: r.renamed_from,
     start: r.start,
     turnFrom: r.turn_from,
+    stopped: r.stopped,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
   };
@@ -3443,6 +3449,7 @@ export class Store {
       displacedFrom?: string | null;
       start?: number | null;
       turnFrom?: number;
+      stopped?: string | null;
       updatedAt?: number;
     },
   ): void {
@@ -3462,6 +3469,7 @@ export class Store {
       ['displacedFrom', 'displaced_from'],
       ['start', 'start'],
       ['turnFrom', 'turn_from'],
+      ['stopped', 'stopped'],
       ['updatedAt', 'updated_at'],
     ];
     const sets: string[] = [];

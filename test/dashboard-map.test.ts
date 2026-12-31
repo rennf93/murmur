@@ -275,6 +275,20 @@ describe('dashboard map page', () => {
     expect((await opened('/map')).points()).not.toContain('old');
   });
 
+  it('rings a session that an error stopped as stopped, and as before when it works again', async () => {
+    const p = await opened('/map');
+    Object.assign(document, { hidden: false });
+    const { state } = await load<{ state: Record<string, unknown> }>('state.js');
+    const ring = async (more: object): Promise<string | undefined> => {
+      const bob = { handle: 'bob', presence: 'idle', ...more };
+      Object.assign(state, { peers: [bob], peerMap: new Map([['bob', bob]]) });
+      p.page.refresh();
+      await settle();
+      return p.main.querySelectorAll('.mp-point').find((n) => n.dataset.id === 'bob')!.attrs['data-presence'];
+    };
+    expect([await ring({}), await ring({ stopped: 'Limit' }), await ring({ presence: 'busy' })]).toEqual(['idle', 'stopped', 'busy']);
+  });
+
   it('shows in the controls what the address says after Back, and leaves the focus', async () => {
     const p = await opened('/map');
     const week = p.main.querySelectorAll('.pill')[2]!;

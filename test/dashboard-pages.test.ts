@@ -34,6 +34,7 @@ class El {
   addEventListener(type: string, fn: (e?: unknown) => void): void { this.listeners[type] = fn; }
   contains(): boolean { return false; }
   dispatchEvent(): void {}
+  get firstChild(): El | string | undefined { return this.kids[0]; }
   get lastChild(): El | string | undefined { return this.kids.at(-1); }
   get children(): El[] { return this.kids.filter((k): k is El => k instanceof El); }
   getBoundingClientRect(): object { return { left: 0, right: 0, top: -100, bottom: -100 }; }
@@ -49,7 +50,7 @@ interface Page { open: (host: El, args: string[]) => unknown; refresh: () => voi
 interface State { health: unknown; healthError: unknown; peers: unknown[]; peerMap: Map<string, unknown> }
 
 /** A fresh copy of the page's script, and the element it was opened in. `answer` is what a request gets, or says it by address. */
-async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session' | 'entire', answer: unknown, set: (state: State) => void = () => undefined,
+async function open(name: 'usage' | 'health' | 'settings' | 'group' | 'session' | 'sessions' | 'entire', answer: unknown, set: (state: State) => void = () => undefined,
   search = '', args: string[] = []): Promise<{ page: Page; host: El; asked: string[]; address: () => string; key: (key: string) => void; fire: (type: string, e?: object) => void }> {
   vi.resetModules();
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // a refresh the page still waits for must not outlive its test
@@ -1408,6 +1409,39 @@ describe('the download button', () => {
     await at.choose('CSV');
     expect(at.toasts).toEqual([[said, 'err']]);
     expect(at.files).toEqual([]);
+  });
+});
+
+describe('a session that an error stopped', () => {
+  it.each<['session' | 'sessions', string[], string[]]>([
+    ['session', ['alpha'], ['Stopped', 'Stopped for 5m: Limit until 11pm']],
+    ['sessions', [], ['Stopped']],
+  ])('is not called idle on the page %s', async (name, args, said) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const alpha = { handle: 'alpha', presence: 'idle', idleSince: 700_000, stopped: 'Limit until 11pm', client: 'claude', machine: 'studio', runs: 1, createdAt: 1 };
+    const { host } = await open(name, (url: string) => (url.includes('status') ? { now: 1_000_000, tags: true, peers: [alpha] } : []), () => undefined, '', args);
+    for (const words of said) expect(host.textContent).toContain(words);
+    expect(host.textContent).not.toContain('Idle');
+    const dots = host.find((n) => /^(pd|dotp) /.test(n.className)).map((n) => n.className);
+    expect(dots.length).toBeGreaterThan(0);
+    expect(dots.filter((c) => !c.endsWith(' stopped'))).toEqual([]);
+  });
+
+  it('changes its word on an open review as soon as it stops', async () => {
+    const review = { owner: 'ada', repo: 'harbor', number: 7, pr: 7, title: 't', branch: 'b', base: 'main', into: 'main', status: 'open', head: 'c'.repeat(40), auto: false,
+      past: false, stop: null, gates: [], beneath: [], may: {}, url: null, commits: 0, waiting: 0, threads: [], memories: { list: [] }, findings: { list: [] },
+      made: { list: [{ handle: 'ann', name: 'Ann' }] } };
+    const { page, host } = await open('entire', (url: string) => ({ value: url.includes('entire/review?') ? review : { rows: [], failed: [] }, at: 1, asking: false }),
+      () => undefined, '', ['review', 'ada', 'harbor', '7']);
+    const { state } = await import(new URL('../dashboard/state.js', import.meta.url).href) as { state: State };
+    const said = (more: object): string => {
+      const ann = { handle: 'ann', presence: 'idle', ...more };
+      Object.assign(state, { peers: [ann], peerMap: new Map([['ann', ann]]) });
+      page.refresh();
+      const who = host.find((n) => n.className === 'en-who')[0]!;
+      return who.find((n) => n.className.startsWith('en-dot'))[0]!.className + who.textContent;
+    };
+    expect([said({}), said({ stopped: 'Limit' })]).toEqual([expect.stringMatching(/^en-dot idle .*Idle$/), expect.stringMatching(/^en-dot idle stopped .*Stopped$/)]);
   });
 });
 

@@ -88,6 +88,7 @@ export function companyOf({ provider, model, local }) {
   return provider === 'codex' ? 'OpenAI' : 'Anthropic';
 }
 export const PRES_WORD = { busy: 'working', idle: 'idle', online: 'online', offline: 'offline', 'presumed-offline': 'presumed offline' };
+export const presWord = (p) => (p.stopped ? 'stopped' : PRES_WORD[p.presence] || p.presence);
 const CLIENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', zcode: 'zcode', opencode: 'opencode', hummin: 'Hummin' };
 /** A client the way people know it; one not listed as it is. */
 export const clientName = (c) => (c ? CLIENTS[c] || c : '');
@@ -109,7 +110,7 @@ export function presenceLine(p) {
   const since = peerSince(p);
   const span = () => (now() - since < 86400000 ? rel(since, true) : Math.floor((now() - since) / 86400000) + 'd');
   if (p.presence === 'busy') return 'Working' + (since != null ? ' for ' + span() : '');
-  if (p.presence === 'idle') return 'Idle' + (since != null ? ' for ' + span() : '');
+  if (p.presence === 'idle') return (p.stopped ? 'Stopped' : 'Idle') + (since != null ? ' for ' + span() : '') + (p.stopped ? ': ' + p.stopped : '');
   if (p.presence === 'online') return 'Online';
   return 'Offline' + (since != null ? ' since ' + DATE_FULL.format(since) : '');
 }

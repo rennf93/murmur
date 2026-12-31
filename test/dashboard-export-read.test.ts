@@ -273,6 +273,19 @@ describe('what an export says of compactions', () => {
   });
 });
 
+describe('what an export says of a session that an error stopped', () => {
+  const ann = peer('ann', { stopped: 'Limit' });
+  const at = { now: 10, peers: [ann], groups: [] };
+  it.each<[string, () => { columns: Array<{ name: string }>; rows: unknown[][] }]>([
+    ['the sessions', () => tables.sessionSheet({}, at, 'Sessions', [ann])],
+    ['the members', () => tables.memberSheet({}, at, [{ name: 'g', members: ['ann'] }])],
+    ['Right now', () => tables.rightNowSheet({}, at, [], [ann])],
+  ])('in the sheet of %s', (_n, sheet) => {
+    const { columns, rows: said } = sheet();
+    expect(said[0]![columns.findIndex((c) => c.name === 'State')]).toBe('stopped');
+  });
+});
+
 describe('the sheet of search hits', () => {
   const hit = { id: 1, threadId: 1, createdAt: 1, sender: 'ann', kind: null, verdict: null, references: [] };
   const names = (hits: object[]): string[] => tables.hitsSheet(ctx(), hits, () => 'x').columns.map((c: { name: string }) => c.name);

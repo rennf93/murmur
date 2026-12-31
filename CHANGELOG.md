@@ -4,6 +4,10 @@ All notable changes to murmur are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- A Claude Code session that stops on an error, for example a usage limit, no longer shows as working until its next turn. The dashboard calls it **Stopped** and says why, with the time a limit ends when Claude Code names it, and `murmur_status` tells other sessions. Run `murmur install claude` again on each machine to get this; it needs Claude Code 2.1.78 or newer.
+
 ## [0.21.1] - 2026-12-30
 
 ### Changed

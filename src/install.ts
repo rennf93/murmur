@@ -103,12 +103,14 @@ function hooksFor(client: 'claude' | 'codex' | 'gemini' | 'zcode'): HookSpec[] {
   if (end !== null) {
     specs.push({ event: end, command: 'murmur hook session-end' + flag });
   }
-  // Only Claude Code has a question window.
+  // Only Claude Code has a question window and a hook for a turn that failed.
   if (client === 'claude') {
     specs.push(
       { event: 'PreToolUse', command: 'murmur hook ask', matcher: 'AskUserQuestion' },
       { event: 'PostToolUse', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
       { event: 'PostToolUseFailure', command: 'murmur hook answered', matcher: 'AskUserQuestion' },
+      // Runs instead of Stop when an error ends the turn, for example a usage limit.
+      { event: 'StopFailure', command: 'murmur hook stop-failure' },
     );
   }
   return specs;

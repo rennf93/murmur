@@ -232,9 +232,10 @@ describe('dashboard overview "Right now"', () => {
   it.each([
     ['under a minute, without the time', 59_000, 'idle'],
     ['from a minute on, with it', 300_000, 'idle 5m'],
-  ])('says the state %s', async (_, age, said) => {
+    ['of one that an error stopped', 300_000, 'stopped 5m', { stopped: 'Limit until 11pm' }],
+  ])('says the state %s', async (_, age, said, more = {}) => {
     vi.useFakeTimers({ now: 1_000_000 });
-    const m = await rightNow([peer('alpha', 'idle', '/dev/app', age)]);
+    const m = await rightNow([{ ...peer('alpha', 'idle', '/dev/app', age), ...more }]);
     m.paint([]);
     expect(m.row('alpha').querySelector('.st')!.textContent).toBe(said);
   });

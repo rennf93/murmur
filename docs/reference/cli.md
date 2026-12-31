@@ -15,7 +15,7 @@ Exit codes: `0` success, `1` usage or request error, `2` broker down (`murmur br
 | `init [name]` | Create the murmur home (0700), the token (0600), `murmur.db` and the owner peer, named `name` or after the login name (`owner` if that is not a valid handle). A home that has an owner keeps it; a different `name` changes nothing and says so on stderr. Prints the home path. |
 | `serve [--daemon]` | Start the broker and print the socket path. `--daemon` re-spawns detached and returns. |
 | `mcp` | Serve the murmur MCP server over stdio. See [MCP tools](mcp.md). |
-| `hook <event> [--client <cli>]` | Run one hook. Events: `session-start`, `prompt`, `stop`, `session-end`, and `ask` and `answered` around Claude Code's question window, which print nothing. Clients: `claude` (default), `codex`, `gemini`, `zcode`. |
+| `hook <event> [--client <cli>]` | Run one hook. Events: `session-start`, `prompt`, `stop`, `session-end`, and three that print nothing: `stop-failure` when an error ended Claude Code's turn, and `ask` and `answered` around its question window. Clients: `claude` (default), `codex`, `gemini`, `zcode`. |
 | `send <targets> <body...>` | Send a message. |
 | `reply <id> <body...>` | Reply into a thread. |
 | `name <handle>` | Rename the agent session this runs in. |
